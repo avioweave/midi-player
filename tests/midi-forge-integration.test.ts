@@ -112,19 +112,21 @@ describe('midi-forge -> midi-player integration', () => {
 
     expect(assignment.mode).toBe('sample');
     if (assignment.mode === 'sample') {
-      // Note 48 is 7 semitones above the F2 zone's root (note 41) and is
-      // still closer to that zone than to F0 (17) or F4 (65) -> resolves
-      // to the original real recording, pitch-shifted up a small amount.
-      expect(assignment.sampleId).toBe('program_35_fretless_bass_f2');
-      expect(assignment.playbackRate).toBeGreaterThan(1);
+      // With the tightened 5-zone/12-semitone layout (roots 17/29/41/53/65),
+      // note 48 is 5 semitones below the F3 zone's root (53) and only 7
+      // semitones above F2's root (41) -> now resolves to F3, pitch-shifted
+      // down a small amount (previously, with the old 3-zone/24-semitone
+      // layout, it resolved to F2 shifted up).
+      expect(assignment.sampleId).toBe('program_35_fretless_bass_f3');
+      expect(assignment.playbackRate).toBeLessThan(1);
     }
   });
 
   it('a note far outside the middle zone resolves to the nearest zone, not an extreme stretch of the middle one', () => {
-    // Note 20 is close to the F0 zone's root (17) and far from F2 (41)/F4
-    // (65) -- multi-zone selection should hand this to the low zone with
-    // only a small (+3 semitone) shift, not stretch the F2 zone -21
-    // semitones the way the old single-sample design would have.
+    // Note 20 is close to the F0 zone's root (17) and far from F1 (29)/F2
+    // (41) -- multi-zone selection should hand this to the low zone with
+    // only a small (+3 semitone) shift, not stretch a middle zone the way
+    // the old single-sample design would have.
     const assignment = resolvePlaybackAssignment(
       {
         trackIndex: 0, channel: 0, note: 20, velocity: 100, program: 35,
@@ -142,7 +144,7 @@ describe('midi-forge -> midi-player integration', () => {
       expect(assignment.sampleId).toBe('program_35_fretless_bass_f0');
       expect(assignment.rootNote).toBe(17);
       const semitones = Math.log2(assignment.playbackRate) * 12;
-      expect(Math.abs(semitones)).toBeLessThanOrEqual(12);
+      expect(Math.abs(semitones)).toBeLessThanOrEqual(6);
     }
   });
 

@@ -63,55 +63,65 @@ export interface DrumSampleDefinition {
  * follow-up: Lewis confirmed this direction — see README "Sound design:
  * multi-zone samples" for the full rationale). Still exactly 3 covered
  * programs, still no third-party soundbank, still a handful of small
- * files — but each program now has 2-3 "zone" samples instead of 1, each
+ * files — but each program now has 5 "zone" samples instead of 1, each
  * recorded/derived at its own root note and only responsible for a local
  * slice of the MIDI note range. `resolvePlaybackAssignment()` picks the
  * *nearest* zone root to the note actually being played
  * (`resolveZoneForNote()` below) before handing off to
  * `resampleRateForNote()`, so the live pitch-shift ratio requested from
  * `pitch.ts` is always small (see the per-program root notes: adjacent
- * zones are 24 semitones / exactly 2 octaves apart, so no note is ever more
- * than 12 semitones / 1 octave from its nearest zone's root — the "max
- * ~1 octave per zone" target from the design brief).
+ * zones are 12 semitones / exactly 1 octave apart, so no note is ever more
+ * than 6 semitones / half an octave from its nearest zone's root — the
+ * tighter "max ~6 semitones per zone" target Lewis asked for on
+ * 2026-12-30, up from the previous 3-zone/24-semitone-spacing design's
+ * ~12-semitone bound).
  *
- * The two new zones per program (one an octave-pair below, one an
- * octave-pair above the original single sample) were derived OFFLINE from
- * the original 3 real recordings using ffmpeg's `rubberband` audio filter
- * (phase-vocoder time/pitch library, `formant=preserved` so the shifted
- * zones don't get a "chipmunk/demon" formant shift, `smoothing=on` for
- * sustained tones) at exactly +/-24 semitones (pitch factor 4.0 / 0.25) —
- * NOT a cheap linear resample, and NOT a third-party soundbank: every zone
- * sample is still derived from Lewis's own 3 original recordings. See
- * `assets/samples/README` generation note / the main README for the exact
- * ffmpeg invocation.
+ * The four new zones per program (two octave-steps below, two octave-steps
+ * above the original single sample — replacing the 2 that existed before
+ * at the 2-octave extremes, which are kept, plus 2 brand-new ones at the
+ * 1-octave midpoints) were derived OFFLINE from the original 3 real
+ * recordings using ffmpeg's `rubberband` audio filter (phase-vocoder
+ * time/pitch library, `formant=preserved` so the shifted zones don't get a
+ * "chipmunk/demon" formant shift, `smoothing=on` for sustained tones), the
+ * two new midpoint zones per program each exactly +/-12 semitones (pitch
+ * factor 2.0 / 0.5) from that program's original root sample — NOT a cheap
+ * linear resample, and NOT a third-party soundbank: every zone sample is
+ * still derived from Lewis's own 3 original recordings. See the main
+ * README for the exact ffmpeg invocation.
  *
- * - **Program 35 "Fretless Bass"**: zones at F0 (note 17), F2 (note 41,
- *   the original real recording), F4 (note 65).
- * - **Program 50 "String Ensemble 1"**: zones at G1 (note 43), G4 (note 67,
- *   the original real recording), G6 (note 91).
- * - **Program 99 "FX 6 (goblins)"**: zones at C1 (note 36), C4 (note 60,
- *   the original real recording), C5 (note 84).
+ * - **Program 35 "Fretless Bass"**: zones at F0 (note 17), F1 (note 29),
+ *   F2 (note 41, the original real recording), F3 (note 53), F4 (note 65).
+ * - **Program 50 "String Ensemble 1"**: zones at G2 (note 43), G3 (note 55),
+ *   G4 (note 67, the original real recording), G5 (note 79), G6 (note 91).
+ * - **Program 99 "FX 6 (goblins)"**: zones at C2 (note 36), C3 (note 48),
+ *   C4 (note 60, the original real recording), C5 (note 72), C6 (note 84).
  */
 export const INSTRUMENT_SAMPLES: Readonly<Record<number, InstrumentSampleBank>> = {
   35: {
     zones: [
       { sampleId: 'program_35_fretless_bass_f0', rootNote: 17, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
+      { sampleId: 'program_35_fretless_bass_f1', rootNote: 29, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
       { sampleId: 'program_35_fretless_bass_f2', rootNote: 41, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
+      { sampleId: 'program_35_fretless_bass_f3', rootNote: 53, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
       { sampleId: 'program_35_fretless_bass_f4', rootNote: 65, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
     ],
   },
   50: {
     zones: [
-      { sampleId: 'program_50_string_ensemble_g1', rootNote: 43, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
+      { sampleId: 'program_50_string_ensemble_g2', rootNote: 43, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
+      { sampleId: 'program_50_string_ensemble_g3', rootNote: 55, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
       { sampleId: 'program_50_string_ensemble_g4', rootNote: 67, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
+      { sampleId: 'program_50_string_ensemble_g5', rootNote: 79, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
       { sampleId: 'program_50_string_ensemble_g6', rootNote: 91, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
     ],
   },
   99: {
     zones: [
-      { sampleId: 'program_99_goblins_unicorn_c1', rootNote: 36, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
+      { sampleId: 'program_99_goblins_unicorn_c2', rootNote: 36, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
+      { sampleId: 'program_99_goblins_unicorn_c3', rootNote: 48, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
       { sampleId: 'program_99_goblins_unicorn_c4', rootNote: 60, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
-      { sampleId: 'program_99_goblins_unicorn_c5', rootNote: 84, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
+      { sampleId: 'program_99_goblins_unicorn_c5', rootNote: 72, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
+      { sampleId: 'program_99_goblins_unicorn_c6', rootNote: 84, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
     ],
   },
 };
@@ -119,11 +129,12 @@ export const INSTRUMENT_SAMPLES: Readonly<Record<number, InstrumentSampleBank>> 
 /** Picks the zone in `zones` whose `rootNote` is closest to `targetNote`
  * (ties broken toward the lower root note), so the caller only ever needs
  * a small live pitch-shift from `pitch.ts`'s `resampleRateForNote()`. With
- * the current 24-semitone zone spacing, the furthest any note ever sits
- * from its nearest zone root is 12 semitones (1 octave) — e.g. for roots
- * [17, 41, 65], note 29 is exactly the 41/17 boundary (12 semitones from
- * each) and resolves to zone 17 (the lower one, by the tie-break rule).
- * Never returns undefined as long as `zones` is non-empty. */
+ * the current 12-semitone zone spacing, the furthest any note ever sits
+ * from its nearest zone root is 6 semitones (half an octave) — e.g. for
+ * roots [17, 29, 41, 53, 65], note 23 is exactly the 17/29 boundary
+ * (6 semitones from each) and resolves to zone 17 (the lower one, by the
+ * tie-break rule). Never returns undefined as long as `zones` is
+ * non-empty. */
 export function resolveZoneForNote(zones: readonly SampleZone[], targetNote: number): SampleZone {
   let best = zones[0]!;
   let bestDistance = Math.abs(targetNote - best.rootNote);
