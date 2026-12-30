@@ -23,7 +23,11 @@ import type {
   WaveformName,
 } from './types.ts';
 
-export interface SampleDefinition {
+/** A single recorded/derived "zone" sample: one root note plus the loop
+ * points and gain to play it back at. One instrument program now maps to
+ * an ARRAY of these (see `InstrumentSampleBank`) instead of exactly one —
+ * see the multi-zone design note below `INSTRUMENT_SAMPLES`. */
+export interface SampleZone {
   sampleId: string;
   rootNote: number;
   loop: boolean;
@@ -32,21 +36,107 @@ export interface SampleDefinition {
   baseGain: number;
 }
 
+/** @deprecated kept as an alias for `SampleZone` so any external code built
+ * against the pre-multi-zone single-sample-per-program shape still compiles
+ * (the field shape is identical — only the *collection* changed from "one
+ * `SampleDefinition` per program" to "one `SampleZone[]` per program"). New
+ * code should use `SampleZone`. */
+export type SampleDefinition = SampleZone;
+
+/** One GM program's sample bank: an ordered, non-empty list of zones,
+ * each a small recorded/derived sample at its own root note. Keep this
+ * sorted ascending by `rootNote` — `resolveZoneForNote()` relies on it for
+ * nothing more than a nearest-neighbour scan, but ascending order keeps the
+ * data readable/debuggable. */
+export interface InstrumentSampleBank {
+  zones: readonly SampleZone[];
+}
+
 export interface DrumSampleDefinition {
   sampleId: string;
   note: number;
   baseGain: number;
 }
 
-/** One sample per covered GM program, each recorded/synthesized at a single
- * root note and pitch-shifted to cover every other note that program needs
- * — program 35 "Fretless Bass" at F2, program 50 "String Ensemble 1" at G4,
- * program 99 "FX 6 (goblins)" at C4, exactly as shipped in the original. */
-export const INSTRUMENT_SAMPLES: Readonly<Record<number, SampleDefinition>> = {
-  35: { sampleId: 'program_35_fretless_bass_f2', rootNote: 41, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
-  50: { sampleId: 'program_50_string_ensemble_g4', rootNote: 67, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
-  99: { sampleId: 'program_99_goblins_unicorn_c4', rootNote: 60, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
+/**
+ * Multi-zone sample bank per covered GM program (avioweave/avioweave#22
+ * follow-up: Lewis confirmed this direction — see README "Sound design:
+ * multi-zone samples" for the full rationale). Still exactly 3 covered
+ * programs, still no third-party soundbank, still a handful of small
+ * files — but each program now has 2-3 "zone" samples instead of 1, each
+ * recorded/derived at its own root note and only responsible for a local
+ * slice of the MIDI note range. `resolvePlaybackAssignment()` picks the
+ * *nearest* zone root to the note actually being played
+ * (`resolveZoneForNote()` below) before handing off to
+ * `resampleRateForNote()`, so the live pitch-shift ratio requested from
+ * `pitch.ts` is always small (see the per-program root notes: adjacent
+ * zones are 24 semitones / exactly 2 octaves apart, so no note is ever more
+ * than 12 semitones / 1 octave from its nearest zone's root — the "max
+ * ~1 octave per zone" target from the design brief).
+ *
+ * The two new zones per program (one an octave-pair below, one an
+ * octave-pair above the original single sample) were derived OFFLINE from
+ * the original 3 real recordings using ffmpeg's `rubberband` audio filter
+ * (phase-vocoder time/pitch library, `formant=preserved` so the shifted
+ * zones don't get a "chipmunk/demon" formant shift, `smoothing=on` for
+ * sustained tones) at exactly +/-24 semitones (pitch factor 4.0 / 0.25) —
+ * NOT a cheap linear resample, and NOT a third-party soundbank: every zone
+ * sample is still derived from Lewis's own 3 original recordings. See
+ * `assets/samples/README` generation note / the main README for the exact
+ * ffmpeg invocation.
+ *
+ * - **Program 35 "Fretless Bass"**: zones at F0 (note 17), F2 (note 41,
+ *   the original real recording), F4 (note 65).
+ * - **Program 50 "String Ensemble 1"**: zones at G1 (note 43), G4 (note 67,
+ *   the original real recording), G6 (note 91).
+ * - **Program 99 "FX 6 (goblins)"**: zones at C1 (note 36), C4 (note 60,
+ *   the original real recording), C5 (note 84).
+ */
+export const INSTRUMENT_SAMPLES: Readonly<Record<number, InstrumentSampleBank>> = {
+  35: {
+    zones: [
+      { sampleId: 'program_35_fretless_bass_f0', rootNote: 17, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
+      { sampleId: 'program_35_fretless_bass_f2', rootNote: 41, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
+      { sampleId: 'program_35_fretless_bass_f4', rootNote: 65, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
+    ],
+  },
+  50: {
+    zones: [
+      { sampleId: 'program_50_string_ensemble_g1', rootNote: 43, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
+      { sampleId: 'program_50_string_ensemble_g4', rootNote: 67, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
+      { sampleId: 'program_50_string_ensemble_g6', rootNote: 91, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
+    ],
+  },
+  99: {
+    zones: [
+      { sampleId: 'program_99_goblins_unicorn_c1', rootNote: 36, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
+      { sampleId: 'program_99_goblins_unicorn_c4', rootNote: 60, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
+      { sampleId: 'program_99_goblins_unicorn_c5', rootNote: 84, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
+    ],
+  },
 };
+
+/** Picks the zone in `zones` whose `rootNote` is closest to `targetNote`
+ * (ties broken toward the lower root note), so the caller only ever needs
+ * a small live pitch-shift from `pitch.ts`'s `resampleRateForNote()`. With
+ * the current 24-semitone zone spacing, the furthest any note ever sits
+ * from its nearest zone root is 12 semitones (1 octave) — e.g. for roots
+ * [17, 41, 65], note 29 is exactly the 41/17 boundary (12 semitones from
+ * each) and resolves to zone 17 (the lower one, by the tie-break rule).
+ * Never returns undefined as long as `zones` is non-empty. */
+export function resolveZoneForNote(zones: readonly SampleZone[], targetNote: number): SampleZone {
+  let best = zones[0]!;
+  let bestDistance = Math.abs(targetNote - best.rootNote);
+  for (let i = 1; i < zones.length; i += 1) {
+    const zone = zones[i]!;
+    const distance = Math.abs(targetNote - zone.rootNote);
+    if (distance < bestDistance) {
+      best = zone;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
 
 export const DRUM_SAMPLES: Readonly<Record<number, DrumSampleDefinition>> = {
   42: { sampleId: 'drum_42_closed_hihat', note: 42, baseGain: 0.24 },
@@ -161,15 +251,16 @@ export function resolvePlaybackAssignment(
       };
     }
 
-    const sample = INSTRUMENT_SAMPLES[normalized.program];
-    if (sample) {
+    const bank = INSTRUMENT_SAMPLES[normalized.program];
+    if (bank) {
+      const zone = resolveZoneForNote(bank.zones, event.note);
       return {
         mode: 'sample',
-        sampleId: sample.sampleId,
-        rootNote: sample.rootNote,
-        playbackRate: resampleRateForNote(event.note, sample.rootNote, tuning),
-        baseGain: sample.baseGain,
-        loop: sample.loop,
+        sampleId: zone.sampleId,
+        rootNote: zone.rootNote,
+        playbackRate: resampleRateForNote(event.note, zone.rootNote, tuning),
+        baseGain: zone.baseGain,
+        loop: zone.loop,
       };
     }
     return { mode: 'silent' };
@@ -180,15 +271,16 @@ export function resolvePlaybackAssignment(
     return { mode: 'drum', sampleId: drum.sampleId, baseGain: drum.baseGain };
   }
 
-  const sample = INSTRUMENT_SAMPLES[event.program];
-  if (sample) {
+  const bank = INSTRUMENT_SAMPLES[event.program];
+  if (bank) {
+    const zone = resolveZoneForNote(bank.zones, event.note);
     return {
       mode: 'sample',
-      sampleId: sample.sampleId,
-      rootNote: sample.rootNote,
-      playbackRate: resampleRateForNote(event.note, sample.rootNote, tuning),
-      baseGain: sample.baseGain,
-      loop: sample.loop,
+      sampleId: zone.sampleId,
+      rootNote: zone.rootNote,
+      playbackRate: resampleRateForNote(event.note, zone.rootNote, tuning),
+      baseGain: zone.baseGain,
+      loop: zone.loop,
     };
   }
 

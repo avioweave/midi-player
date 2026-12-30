@@ -25,8 +25,10 @@ import { INSTRUMENT_SAMPLES } from '../src/sample-bank.ts';
 describe('midi-forge -> midi-player integration', () => {
   function loadAllSampleBuffers() {
     const buffers: Record<string, ReturnType<typeof createMockAudioBuffer>> = {};
-    for (const sample of Object.values(INSTRUMENT_SAMPLES)) {
-      buffers[sample.sampleId] = createMockAudioBuffer(4);
+    for (const bank of Object.values(INSTRUMENT_SAMPLES)) {
+      for (const zone of bank.zones) {
+        buffers[zone.sampleId] = createMockAudioBuffer(4);
+      }
     }
     buffers.drum_42_closed_hihat = createMockAudioBuffer(0.3);
     buffers.drum_46_open_hihat = createMockAudioBuffer(0.3);
@@ -110,9 +112,37 @@ describe('midi-forge -> midi-player integration', () => {
 
     expect(assignment.mode).toBe('sample');
     if (assignment.mode === 'sample') {
+      // Note 48 is 7 semitones above the F2 zone's root (note 41) and is
+      // still closer to that zone than to F0 (17) or F4 (65) -> resolves
+      // to the original real recording, pitch-shifted up a small amount.
       expect(assignment.sampleId).toBe('program_35_fretless_bass_f2');
-      // Note 48 is 7 semitones above the F2 (note 41) root -> pitch-shifted up.
       expect(assignment.playbackRate).toBeGreaterThan(1);
+    }
+  });
+
+  it('a note far outside the middle zone resolves to the nearest zone, not an extreme stretch of the middle one', () => {
+    // Note 20 is close to the F0 zone's root (17) and far from F2 (41)/F4
+    // (65) -- multi-zone selection should hand this to the low zone with
+    // only a small (+3 semitone) shift, not stretch the F2 zone -21
+    // semitones the way the old single-sample design would have.
+    const assignment = resolvePlaybackAssignment(
+      {
+        trackIndex: 0, channel: 0, note: 20, velocity: 100, program: 35,
+        bankMsb: 0, bankLsb: 0, dataEntryMsb: 0, channelVolume: 100, expression: 127, pan: 64,
+        sostenuto: 0, softPedal: 0, resonance: 64, releaseTime: 64, attackTime: 64, brightness: 64,
+        reverbSend: 0, tremoloDepth: 0, chorusSend: 0, celesteDepth: 0, modulation: 0,
+        nrpnLsb: 0, nrpnMsb: 0, rpnLsb: 127, rpnMsb: 127, pitchBendSensitivity: 2, pitchBendValue: 8192,
+        fineTuneSemitones: 0, coarseTuneSemitones: 0, start: 0, duration: 1,
+      },
+      {}
+    );
+
+    expect(assignment.mode).toBe('sample');
+    if (assignment.mode === 'sample') {
+      expect(assignment.sampleId).toBe('program_35_fretless_bass_f0');
+      expect(assignment.rootNote).toBe(17);
+      const semitones = Math.log2(assignment.playbackRate) * 12;
+      expect(Math.abs(semitones)).toBeLessThanOrEqual(12);
     }
   });
 

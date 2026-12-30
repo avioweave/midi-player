@@ -9,18 +9,16 @@ Part of the [AvioWeave](https://github.com/avioweave) family.
 
 ## Status: real, tested TypeScript package — merged to main
 
-A working npm package extracted from Lewis's original browser MIDI player, with 34 passing
+A working npm package extracted from Lewis's original browser MIDI player, with 51 passing
 automated tests, including a real integration test against
 [avioweave/midi-forge](https://github.com/avioweave/midi-forge)'s actual generator output. See
-`avioweave/avioweave#22` for the tracking issue. The "Open question" below (single-sample
-pitch-shift vs. MOD-embedded vs. OPL2/CMF) is **not resolved by this pass** — it's Lewis's call,
-carried forward unchanged from the tracking issue, not silently decided in code.
+`avioweave/avioweave#22` for the tracking issue.
 
 ## Quick start
 
 ```bash
 pnpm install
-pnpm test        # 34 tests: pitch / GM-GS-XG-game profiles / track mapper / parser / midi-forge integration
+pnpm test        # 51 tests: pitch / zone selection / GM-GS-XG-game profiles / track mapper / parser / midi-forge integration
 pnpm typecheck
 ```
 
@@ -74,12 +72,15 @@ Lewis built an earlier version of this before bworlds existed, still live at
 [the original player's demo page]([removed link])
 ("Shoomi's Soundtrack" — late-90s MIDI restored with Web Audio). Design carried forward (and now
 real, tested code, not just inspection notes):
-- **No licensed soundbank**: pitch-shifts ONE recorded/synthesized note per instrument program
-  across the needed MIDI note range (program 35 "Fretless Bass" sampled at F2, program 50 "String
-  Ensemble 1" at G4, program 99 "FX 6 (goblins)" at C4) — the 'alter one sound for all the notes'
-  approach Lewis described. The three `.ogg` samples in `assets/samples/` are copied as-is from
-  Lewis's own the original player repo (his own recordings/synthesis, same owner — no third-party
-  licensing question).
+- **No licensed soundbank, now multi-zone**: pitch-shifts a small set of recorded/derived samples
+  per instrument program across the needed MIDI note range (program 35 "Fretless Bass", program 50
+  "String Ensemble 1", program 99 "FX 6 (goblins)") — the 'alter one sound for all the notes'
+  approach Lewis originally described, now evolved per his explicit direction (see "Sound design:
+  multi-zone samples" below) into 2-3 small zone samples per instrument instead of one. The 3
+  *original* `.ogg` samples in `assets/samples/` are copied as-is from Lewis's own
+  the original player repo (his own recordings/synthesis, same owner — no third-party licensing
+  question); the additional zone samples are derived offline from those same 3 originals (see
+  below) — still no third-party soundbank.
 - **Oscillator fallback**: sine/triangle/square/sawtooth waves as alternate playback options per
   track when no sample fits, plus a dedicated drum kit path (`resolveDrumSample` — drums never get
   pitch-shifted into melodic territory, always a recorded drum hit, nearest-match if the exact note
@@ -96,10 +97,77 @@ real, tested code, not just inspection notes):
 - **Bring-your-own-MIDI**: `parseMidiFile()` takes raw bytes from any source — a local file input,
   a fetch, or (as proven in the integration test) `@avioweave/midi-forge`'s `songToMidiBytes()`.
 
-## Open question — NOT resolved by this pass, still Lewis's call
-Lewis isn't sure the single-altered-sample approach (what this package ships, Option A) is ideal
-long-term. Two other real, already-proven-out avenues remain to evaluate against it, unchanged from
-the tracking issue:
+## Sound design: multi-zone samples (Lewis's confirmed direction, 2026-12-30)
+The original design pitch-shifted **one** recorded sample per instrument program across its
+*entire* needed note range — simple and lightweight, but large pitch-shift ratios (several octaves
+in either direction) sound unnatural, especially on sustained tones like the string ensemble.
+
+Lewis's own words on this (paraphrased from the original tracking issue): the single-sample
+pitch-shift was a lightweight approach so he didn't have to create many audio files; if the
+soundbank can stay lightweight while supporting different shifts, it's fine to expand the sample
+library a bit rather than just shifting one pitch across everything. **This is now his confirmed
+direction** — multi-zone, still lightweight, explicitly **not** a full chromatic soundbank or
+per-note recordings, and **not** a third-party soundbank. This was an open question in earlier
+revisions of this README; it isn't anymore.
+
+Concretely, each of the 3 covered GM programs now has **3 zones** (the original real recording
+plus 2 derived ones) instead of 1, `INSTRUMENT_SAMPLES[program].zones` in `src/sample-bank.ts`,
+each zone 24 semitones (2 octaves) apart from its neighbour:
+
+| Program | Zone roots (low / original / high) | Covered range before the live shift exceeds ±1 octave |
+|---|---|---|
+| 35 "Fretless Bass" | F0 (note 17) / **F2 (note 41, original recording)** / F4 (note 65) | notes 5–77 |
+| 50 "String Ensemble 1" | G1 (note 43) / **G4 (note 67, original recording)** / G6 (note 91) | notes 31–103 |
+| 99 "FX 6 (goblins)" | C1 (note 36) / **C4 (note 60, original recording)** / C5 (note 84) | notes 24–96 |
+
+`resolveZoneForNote()` (`src/sample-bank.ts`) picks whichever zone's root is nearest the note
+actually being played (ties break toward the lower zone), *before* `pitch.ts`'s
+`resampleRateForNote()` ever computes a playback rate — so with this 24-semitone spacing, no note
+in a program's covered range is ever more than 12 semitones (1 octave) from the sample actually
+backing it. That "max ~1 octave" target is the whole point: it bounds how far any single
+pitch-shift has to stretch, instead of the old design's multi-octave stretches at the extremes.
+
+### How the new zone samples were derived (not a cheap resample, not third-party audio)
+The 6 new zone files (2 per instrument) were derived **offline**, from the 3 *existing* real
+recordings already in `assets/samples/`, using **ffmpeg's `rubberband` audio filter** — a
+phase-vocoder-based time/pitch library (the same one behind the standalone Rubber Band
+tool/plugins), not ffmpeg's plain `atempo`/resample filters, specifically because a phase vocoder
+reconstructs the signal's phase/transients rather than just stretching the waveform, so the
+derived samples don't get the "chipmunk"/"demon voice" formant artifacts a naive resample would
+produce at a full 2-octave shift:
+
+```bash
+ffmpeg -i program_35_fretless_bass_f2.ogg \
+  -af "rubberband=pitch=4.0:formant=preserved:smoothing=on" \
+  -c:a libvorbis -q:a 4 program_35_fretless_bass_f4.ogg   # +24 semitones (pitch factor 2^(24/12)=4.0)
+
+ffmpeg -i program_35_fretless_bass_f2.ogg \
+  -af "rubberband=pitch=0.25:formant=preserved:smoothing=on" \
+  -c:a libvorbis -q:a 4 program_35_fretless_bass_f0.ogg   # -24 semitones (pitch factor 0.25)
+```
+
+(same pattern for the string-ensemble and goblins samples, at the same ±24-semitone/±2-octave
+offsets from their respective original roots). `formant=preserved` keeps the derived sample's
+timbre from sounding unnaturally "shifted" at the formant level; `smoothing=on` helps on the
+sustained string/FX tones. Encoded with the same `libvorbis` quality setting (`-q:a 4`) as the
+originals shipped, so the new files are comparably small — `assets/samples/` went from ~424 KB to
+~848 KB total (9 melodic sample files instead of 3; the 6 drum samples are unchanged), still a
+handful of small files, not a soundbank.
+
+### Still an open door: real recorded zone samples
+These new zone samples are DSP-derived from the 3 originals, not freshly recorded — a legitimate
+and useful quality step up from stretching one sample across many octaves, but not as good as
+Lewis recording (or re-synthesizing) real audio at each zone's root note himself. If he ever wants
+to record more source audio, swapping any derived zone file for a real recording at the same
+`sampleId`/`rootNote` is a drop-in replacement — no code changes needed, since
+`resolveZoneForNote()`/`resampleRateForNote()` don't know or care whether a zone's sample was
+derived or recorded.
+
+## Other playback approaches considered — NOT what this package currently ships, still Lewis's call
+Multi-zone sample pitch-shifting (above) is this package's confirmed, shipped approach. Two other
+real, already-proven-out avenues remain on the table as *alternatives to the whole sample-based
+approach*, unchanged from the original tracking issue — these aren't being pursued right now, just
+kept here so they aren't lost:
 
 ### Option B: MOD-family playback (self-contained samples)
 Old tracker formats (MOD/XM/S3M/IT) embed their own samples directly in the file — there is no
@@ -121,10 +189,10 @@ soundbank-licensing exposure here either, and it's already shipping in a real pr
 sketch. Porting this emulator (or at least its instrument-patch approach) into this repo, and
 potentially pairing a similar piano-roll editor UI, is a strong, de-risked option.
 
-This package proves Option A works end-to-end (real tests, real midi-forge integration) — that is
-not the same as deciding A beats B or C. Decide once there's a real comparison point (MIDI
-pitch-shift vs. MOD-embedded vs. OPL2/CMF) which approach — or which combination — AvioWeave's
-radio stations/demos should actually ship.
+This package ships the multi-zone sample-pitch-shift approach end-to-end (real tests, real
+midi-forge integration) as Lewis's confirmed direction — that doesn't foreclose MOD-embedded or
+OPL2/CMF playback as compatibility layers for *other* file formats alongside MIDI; decide those
+independently if/when there's a real need for MOD or CMF file support.
 
 ### Known Option C limitations (Lewis's own account)
 - The OPL2/CMF instrument set is limited compared to a real sampled soundbank — real constraint,

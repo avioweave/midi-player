@@ -20,6 +20,7 @@ export {
   DRUM_FALLBACK_MAP,
   WAVEFORM_DEFS,
   resolveDrumSample,
+  resolveZoneForNote,
   normalizeTrackSoundChoice,
   resolvePlaybackAssignment,
 } from './sample-bank.ts';
@@ -56,3 +57,4 @@ export type {
   PlaybackAssignment,
 } from './types.ts';
 export type { TrackSoundMapperSaveFile } from './track-mapper.ts';
+export type { SampleZone, SampleDefinition, InstrumentSampleBank, DrumSampleDefinition } from './sample-bank.ts';
