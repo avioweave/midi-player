@@ -32,9 +32,30 @@ carrying forward:
   than a from-scratch rewrite
 
 ## Open question
-Lewis isn't sure the single-altered-sample approach is ideal long-term — worth evaluating
-alternatives (e.g. a small set of procedurally synthesized timbres per GM instrument family via
-Web Audio's oscillator/filter graph, avoiding recorded samples entirely) once there's something
-to compare it against.
+Lewis isn't sure the single-altered-sample approach is ideal long-term. Two other real, already-
+proven-out avenues to evaluate against it before committing:
+
+### Option B: MOD-family playback (self-contained samples)
+Old tracker formats (MOD/XM/S3M/IT) embed their own samples directly in the file — there is no
+soundbank to license because the "instrument" travels with the song. Worth a compatibility layer
+for MOD-family files alongside MIDI, since it sidesteps the licensing question entirely at the
+format level rather than needing a clever synthesis trick.
+
+### Option C: OPL2 FM-chip emulation + CMF (proven, zero licensing exposure)
+Lewis's GameMaker: Sandbox Edition project already has a **real, working, self-authored OPL2
+(YM3812) FM-synthesis emulator** at `~/dev/GameMaker-patchwork/web/src/audio/opl.ts`, explicitly
+documented in that project's own third-party credits as "no emulator's code was adapted" — a
+clean-room implementation, fully MIT-safe. It plays `.CMF` files (the DOS Sound Blaster FM format)
+with per-instrument FM patches (`oplPresets.ts`, `oplDrumPresets.ts`, `oplPatch.ts`). That same
+project also has a real browser **music editor** (piano roll, FM instruments per track, loop/snap,
+live OPL2 playback, saves real `.CMF`) and a **digital-sound (`.VOC`) editor** (trim/fade/
+normalize/reverse/speed/pitch/record), both documented in `docs/editor.md`'s Music and Sound sets
+sections. Since FM synthesis patches are just parameter sets (not recordings), there is zero
+soundbank-licensing exposure here either, and it's already shipping in a real product, not a
+sketch. Porting this emulator (or at least its instrument-patch approach) into this repo, and
+potentially pairing a similar piano-roll editor UI, is a strong, de-risked option.
+
+Decide once there's a real comparison point (MIDI pitch-shift vs. MOD-embedded vs. OPL2/CMF) which
+approach — or which combination — this repo should actually ship.
 
 > **Working codename — not yet confirmed by Lewis.**
