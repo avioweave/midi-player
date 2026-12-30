@@ -58,4 +58,22 @@ potentially pairing a similar piano-roll editor UI, is a strong, de-risked optio
 Decide once there's a real comparison point (MIDI pitch-shift vs. MOD-embedded vs. OPL2/CMF) which
 approach — or which combination — this repo should actually ship.
 
+### Known Option C limitations (Lewis's own account)
+- The OPL2/CMF instrument set is limited compared to a real sampled soundbank — real constraint,
+  not a licensing one. It's a usable base to START from, not a finished palette.
+- Techniques like chorus are genuinely hard to get right on FM synthesis; expect to spend real
+  effort here, not treat it as a quick win.
+- The instrument patches, played as-is, sound exactly like GameMaker's own 90s-DOS-game voice —
+  which is honest (Lewis made both the synth and the patches himself, no third-party IP involved),
+  but whether that's the right AESTHETIC for AvioWeave's sim is still an open call for Lewis, not
+  a licensing question to resolve in code.
+
+### Testing methodology (carry this forward, not just the player itself)
+Lewis's actual process for the original player: gather a pile of real-world MIDI files — some
+large and genuinely complex — and run each one through to find what's missing or broken. That
+exhaustive, corpus-driven approach is exactly why Shoomi's player supports more of the format
+than most browser MIDI players bother with. The same applies to MOD-family files if Option B is
+pursued. Whatever ships here needs a real test-corpus harness (a folder of actual files + a script
+that loads each and reports parse/playback failures), not synthetic unit tests alone.
+
 > **Working codename — not yet confirmed by Lewis.**
