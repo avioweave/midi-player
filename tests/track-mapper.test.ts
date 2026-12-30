@@ -104,7 +104,7 @@ describe('Track Sound Mapper save/load', () => {
   it('a loaded override actually changes playback resolution for its track', () => {
     const event = makeEvent({ trackIndex: 5, program: 99, note: 60 });
     const beforeOverride = resolvePlaybackAssignment(event, {});
-    expect(beforeOverride.mode).toBe('sample');
+    expect(beforeOverride.mode).toBe('wave');
 
     const loaded = loadTrackSoundMapper(saveTrackSoundMapper({ 5: 'wave:sawtooth' }, 'gm'));
     const afterOverride = resolvePlaybackAssignment(event, loaded.trackSoundMap);

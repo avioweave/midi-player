@@ -2,8 +2,7 @@
  * Standard MIDI File (SMF) reader.
  *
  * A TypeScript port of `parseMidiFile()` and its helpers from Lewis's
- * original the original player
- * `soundtrack/soundtrack-webaudio.js` ("Shoomi's Soundtrack"). The parsing
+ * original browser MIDI player ("Shoomi's Soundtrack"). The parsing
  * algorithm (running-status handling, meta-event decoding, note-on/off
  * pairing, controller/RPN/NRPN/pitch-bend timelines resolved per note-on
  * tick, tempo-map-based tick->seconds conversion) is carried over faithfully;

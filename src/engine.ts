@@ -7,9 +7,10 @@
  * is the only place that touches an `AudioContext`.
  *
  * Structural port of the scheduling behaviour in the original player's
- * `scheduleEvent()` (gain envelope, loop points, stereo pan, low-pass
- * filter driven by CC74 "brightness"/CC71 "resonance") — trimmed to what's
- * needed for a library API rather than a full standalone page.
+ * `scheduleEvent()` (gain envelope, low-pass filter driven by CC74
+ * "brightness"/CC71 "resonance") — trimmed to what's needed for a library
+ * API rather than a full standalone page. There is no sample playback path
+ * here: every voice is a synthesized oscillator.
  */
 import type { NoteEvent, ParsedSong, ProgramProfile, TrackSoundMap } from './types.ts';
 import { resolvePlaybackAssignment } from './sample-bank.ts';
@@ -22,7 +23,6 @@ export interface AudioContextLike {
   readonly currentTime: number;
   readonly destination: AudioNodeLike;
   createGain(): GainNodeLike;
-  createBufferSource(): BufferSourceNodeLike;
   createOscillator(): OscillatorNodeLike;
 }
 
@@ -41,21 +41,6 @@ export interface GainNodeLike extends AudioNodeLike {
   gain: AudioParamLike;
 }
 
-export interface AudioBufferLike {
-  duration: number;
-}
-
-export interface BufferSourceNodeLike extends AudioNodeLike {
-  buffer: AudioBufferLike | null;
-  playbackRate: AudioParamLike;
-  loop: boolean;
-  loopStart: number;
-  loopEnd: number;
-  start(when?: number, offset?: number, duration?: number): void;
-  stop(when?: number): void;
-  onended: (() => void) | null;
-}
-
 export interface OscillatorNodeLike extends AudioNodeLike {
   type: string;
   frequency: AudioParamLike;
@@ -65,13 +50,13 @@ export interface OscillatorNodeLike extends AudioNodeLike {
 }
 
 /** One scheduled voice: the resolved assignment plus the actual audio
- * nodes created for it (so a caller/test can inspect what happened). */
+ * node created for it (so a caller/test can inspect what happened). */
 export interface ScheduledVoice {
   event: NoteEvent;
   startTime: number;
   stopTime: number;
   assignment: ReturnType<typeof resolvePlaybackAssignment>;
-  source: BufferSourceNodeLike | OscillatorNodeLike | null;
+  source: OscillatorNodeLike | null;
 }
 
 const MIN_ATTACK_SECONDS = 0.005;
@@ -82,12 +67,11 @@ const MIN_RELEASE_SECONDS = 0.03;
  * `AudioContext`, starting at `startAt` (defaults to `audioContext.currentTime`).
  * Returns the list of resolved+scheduled voices. This is the function the
  * midi-forge integration test exercises end-to-end: parse -> resolve ->
- * actually build and start Web Audio nodes for every note, with no
- * exceptions and no silently-dropped notes.
+ * actually build and start Web Audio oscillator nodes for every note, with
+ * no exceptions and no silently-dropped notes.
  */
 export function scheduleSong(
   audioContext: AudioContextLike,
-  sampleBuffers: Readonly<Record<string, AudioBufferLike>>,
   song: ParsedSong,
   options: { trackSoundMap?: TrackSoundMap; profile?: ProgramProfile; startAt?: number } = {}
 ): ScheduledVoice[] {
@@ -109,36 +93,10 @@ export function scheduleSong(
     const gainNode = audioContext.createGain();
     gainNode.connect(audioContext.destination);
 
-    let source: BufferSourceNodeLike | OscillatorNodeLike;
-
-    if (assignment.mode === 'wave') {
-      const oscillator = audioContext.createOscillator();
-      oscillator.type = assignment.waveform;
-      oscillator.frequency.setValueAtTime(assignment.frequencyHz, when);
-      oscillator.connect(gainNode);
-      source = oscillator;
-    } else {
-      const buffer = sampleBuffers[assignment.sampleId];
-      if (!buffer) {
-        // Sample not loaded (e.g. still fetching) — resolve as silent
-        // rather than throwing, matching the original's "skip and keep
-        // playing" behaviour when a sample hasn't finished loading yet.
-        voices.push({ event, startTime: when, stopTime: stopAt, assignment: { mode: 'silent' }, source: null });
-        continue;
-      }
-      const bufferSource = audioContext.createBufferSource();
-      bufferSource.buffer = buffer;
-      if (assignment.mode === 'sample') {
-        bufferSource.playbackRate.value = assignment.playbackRate;
-        if (assignment.loop) {
-          bufferSource.loop = true;
-          bufferSource.loopStart = 0;
-          bufferSource.loopEnd = Math.max(0.1, buffer.duration - 0.1);
-        }
-      }
-      bufferSource.connect(gainNode);
-      source = bufferSource;
-    }
+    const oscillator = audioContext.createOscillator();
+    oscillator.type = assignment.waveform;
+    oscillator.frequency.setValueAtTime(assignment.frequencyHz, when);
+    oscillator.connect(gainNode);
 
     const baseGain = assignment.baseGain;
     const velocityScale = Math.max(0.08, Math.min(1, event.velocity / 110));
@@ -152,10 +110,10 @@ export function scheduleSong(
     gainNode.gain.setValueAtTime(dynamicGain, Math.max(when + attack, stopAt - release));
     gainNode.gain.exponentialRampToValueAtTime(0.0001, stopAt);
 
-    source.start(when);
-    source.stop(stopAt + 0.02);
+    oscillator.start(when);
+    oscillator.stop(stopAt + 0.02);
 
-    voices.push({ event, startTime: when, stopTime: stopAt, assignment, source });
+    voices.push({ event, startTime: when, stopTime: stopAt, assignment, source: oscillator });
   }
 
   return voices;

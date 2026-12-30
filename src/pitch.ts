@@ -1,11 +1,12 @@
 /**
- * Pure pitch-shift math: converts a semitone distance (target MIDI note
- * minus a sample's recorded root note, plus tuning/pitch-bend offsets) into
- * a Web Audio `playbackRate` or oscillator frequency. Same formula the
- * original player used inline in `scheduleEvent()`
- * (`Math.pow(2, (note - rootNote + tuning) / 12)`), pulled out here as a
- * standalone, fully unit-testable function — this is the heart of the
- * "alter one sample for all the notes" approach.
+ * Pure pitch-shift math: converts a semitone distance (target note minus a
+ * reference root note, plus tuning/pitch-bend offsets) into a linear rate
+ * multiplier or an oscillator frequency. Same formula the original player
+ * used inline in `scheduleEvent()` (`Math.pow(2, (note - rootNote +
+ * tuning) / 12)`), pulled out here as a standalone, fully unit-testable
+ * function. `resampleRateForNote()` is kept as a general-purpose utility;
+ * the oscillator-only playback engine (`sample-bank.ts`) computes its own
+ * frequency directly via `midiNoteToFrequencyHz()`.
  */
 
 const A4_MIDI_NOTE = 69;

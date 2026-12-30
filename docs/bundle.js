@@ -615,13 +615,6 @@
   // src/pitch.ts
   var A4_MIDI_NOTE = 69;
   var A4_FREQUENCY_HZ = 440;
-  function semitonesToPlaybackRate(semitones) {
-    return Math.pow(2, semitones / 12);
-  }
-  function resampleRateForNote(targetNote, rootNote, options = {}) {
-    const totalSemitones = targetNote - rootNote + (options.coarseTuneSemitones ?? 0) + (options.fineTuneSemitones ?? 0) + (options.pitchBendSemitones ?? 0);
-    return semitonesToPlaybackRate(totalSemitones);
-  }
   function midiNoteToFrequencyHz(note) {
     return A4_FREQUENCY_HZ * Math.pow(2, (note - A4_MIDI_NOTE) / 12);
   }
@@ -630,55 +623,25 @@
   }
 
   // src/sample-bank.ts
-  var INSTRUMENT_SAMPLES = {
-    35: {
-      zones: [
-        { sampleId: "program_35_fretless_bass_f0", rootNote: 17, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
-        { sampleId: "program_35_fretless_bass_f1", rootNote: 29, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
-        { sampleId: "program_35_fretless_bass_f2", rootNote: 41, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
-        { sampleId: "program_35_fretless_bass_f3", rootNote: 53, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 },
-        { sampleId: "program_35_fretless_bass_f4", rootNote: 65, loop: true, loopStart: 0.34, loopEnd: 3.55, baseGain: 0.48 }
-      ]
-    },
-    50: {
-      zones: [
-        { sampleId: "program_50_string_ensemble_g2", rootNote: 43, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
-        { sampleId: "program_50_string_ensemble_g3", rootNote: 55, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
-        { sampleId: "program_50_string_ensemble_g4", rootNote: 67, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
-        { sampleId: "program_50_string_ensemble_g5", rootNote: 79, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 },
-        { sampleId: "program_50_string_ensemble_g6", rootNote: 91, loop: true, loopStart: 0.72, loopEnd: 7.8, baseGain: 0.42 }
-      ]
-    },
-    99: {
-      zones: [
-        { sampleId: "program_99_goblins_unicorn_c2", rootNote: 36, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
-        { sampleId: "program_99_goblins_unicorn_c3", rootNote: 48, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
-        { sampleId: "program_99_goblins_unicorn_c4", rootNote: 60, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
-        { sampleId: "program_99_goblins_unicorn_c5", rootNote: 72, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 },
-        { sampleId: "program_99_goblins_unicorn_c6", rootNote: 84, loop: true, loopStart: 0.68, loopEnd: 8.15, baseGain: 0.46 }
-      ]
-    }
+  var WAVEFORM_DEFS = {
+    sine: { baseGain: 0.24 },
+    square: { baseGain: 0.18 },
+    triangle: { baseGain: 0.22 },
+    sawtooth: { baseGain: 0.15 }
   };
-  function resolveZoneForNote(zones, targetNote) {
-    let best = zones[0];
-    let bestDistance = Math.abs(targetNote - best.rootNote);
-    for (let i = 1; i < zones.length; i += 1) {
-      const zone = zones[i];
-      const distance = Math.abs(targetNote - zone.rootNote);
-      if (distance < bestDistance) {
-        best = zone;
-        bestDistance = distance;
-      }
-    }
-    return best;
-  }
-  var DRUM_SAMPLES = {
-    42: { sampleId: "drum_42_closed_hihat", note: 42, baseGain: 0.24 },
-    46: { sampleId: "drum_46_open_hihat", note: 46, baseGain: 0.28 },
-    49: { sampleId: "drum_49_crash_cymbal", note: 49, baseGain: 0.34 },
-    51: { sampleId: "drum_51_ride_cymbal", note: 51, baseGain: 0.28 },
-    54: { sampleId: "drum_54_tambourine", note: 54, baseGain: 0.22 },
-    69: { sampleId: "drum_69_cabasa", note: 69, baseGain: 0.34 }
+  var DRUM_WAVEFORM_DEFS = {
+    42: { waveform: "square", frequencyHz: 820, baseGain: 0.2 },
+    // closed hi-hat
+    46: { waveform: "sawtooth", frequencyHz: 640, baseGain: 0.22 },
+    // open hi-hat
+    49: { waveform: "sawtooth", frequencyHz: 420, baseGain: 0.3 },
+    // crash cymbal
+    51: { waveform: "sawtooth", frequencyHz: 500, baseGain: 0.26 },
+    // ride cymbal
+    54: { waveform: "triangle", frequencyHz: 900, baseGain: 0.2 },
+    // tambourine
+    69: { waveform: "triangle", frequencyHz: 700, baseGain: 0.24 }
+    // cabasa
   };
   var DRUM_FALLBACK_MAP = {
     35: 49,
@@ -715,19 +678,13 @@
     68: 54,
     69: 69
   };
-  var WAVEFORM_DEFS = {
-    sine: { baseGain: 0.24 },
-    square: { baseGain: 0.18 },
-    triangle: { baseGain: 0.22 },
-    sawtooth: { baseGain: 0.15 }
-  };
-  function resolveDrumSample(note) {
-    const direct = DRUM_SAMPLES[note];
+  function resolveDrumWaveform(note) {
+    const direct = DRUM_WAVEFORM_DEFS[note];
     if (direct) return direct;
     const mapped = DRUM_FALLBACK_MAP[note];
-    if (mapped !== void 0 && DRUM_SAMPLES[mapped]) return DRUM_SAMPLES[mapped];
-    const available = Object.keys(DRUM_SAMPLES).map(Number).sort((left, right) => Math.abs(left - note) - Math.abs(right - note));
-    return DRUM_SAMPLES[available[0]];
+    if (mapped !== void 0 && DRUM_WAVEFORM_DEFS[mapped]) return DRUM_WAVEFORM_DEFS[mapped];
+    const available = Object.keys(DRUM_WAVEFORM_DEFS).map(Number).sort((left, right) => Math.abs(left - note) - Math.abs(right - note));
+    return DRUM_WAVEFORM_DEFS[available[0]];
   }
   function normalizeTrackSoundChoice(choice) {
     if (choice && typeof choice === "object") {
@@ -761,47 +718,20 @@
       if (normalized.mode === "drumkit") {
         const sourceNote = event.note;
         const mappedNote = normalized.drumMap[sourceNote] ?? normalized.drumNote ?? sourceNote;
-        const drum = resolveDrumSample(mappedNote);
-        return { mode: "drum", sampleId: drum.sampleId, baseGain: drum.baseGain };
+        const drum = resolveDrumWaveform(mappedNote);
+        return { mode: "wave", waveform: drum.waveform, frequencyHz: drum.frequencyHz, baseGain: drum.baseGain };
       }
-      if (normalized.mode === "wave") {
-        const waveform = normalized.waveform;
-        return {
-          mode: "wave",
-          waveform,
-          frequencyHz: midiNoteToFrequencyHz(event.note) * semitoneAdjustmentMultiplier(tuning),
-          baseGain: WAVEFORM_DEFS[waveform].baseGain
-        };
-      }
-      const bank2 = INSTRUMENT_SAMPLES[normalized.program];
-      if (bank2) {
-        const zone = resolveZoneForNote(bank2.zones, event.note);
-        return {
-          mode: "sample",
-          sampleId: zone.sampleId,
-          rootNote: zone.rootNote,
-          playbackRate: resampleRateForNote(event.note, zone.rootNote, tuning),
-          baseGain: zone.baseGain,
-          loop: zone.loop
-        };
-      }
-      return { mode: "silent" };
+      const waveform = normalized.mode === "wave" ? normalized.waveform : "sine";
+      return {
+        mode: "wave",
+        waveform,
+        frequencyHz: midiNoteToFrequencyHz(event.note) * semitoneAdjustmentMultiplier(tuning),
+        baseGain: WAVEFORM_DEFS[waveform].baseGain
+      };
     }
     if (isPercussion) {
-      const drum = resolveDrumSample(event.note);
-      return { mode: "drum", sampleId: drum.sampleId, baseGain: drum.baseGain };
-    }
-    const bank = INSTRUMENT_SAMPLES[event.program];
-    if (bank) {
-      const zone = resolveZoneForNote(bank.zones, event.note);
-      return {
-        mode: "sample",
-        sampleId: zone.sampleId,
-        rootNote: zone.rootNote,
-        playbackRate: resampleRateForNote(event.note, zone.rootNote, tuning),
-        baseGain: zone.baseGain,
-        loop: zone.loop
-      };
+      const drum = resolveDrumWaveform(event.note);
+      return { mode: "wave", waveform: drum.waveform, frequencyHz: drum.frequencyHz, baseGain: drum.baseGain };
     }
     return {
       mode: "wave",
@@ -818,7 +748,7 @@
   // src/engine.ts
   var MIN_ATTACK_SECONDS = 5e-3;
   var MIN_RELEASE_SECONDS = 0.03;
-  function scheduleSong(audioContext2, sampleBuffers2, song, options = {}) {
+  function scheduleSong(audioContext2, song, options = {}) {
     const trackSoundMap = options.trackSoundMap ?? {};
     const profile = options.profile ?? "gm";
     const startAt = options.startAt ?? audioContext2.currentTime;
@@ -833,32 +763,10 @@
       }
       const gainNode = audioContext2.createGain();
       gainNode.connect(audioContext2.destination);
-      let source;
-      if (assignment.mode === "wave") {
-        const oscillator = audioContext2.createOscillator();
-        oscillator.type = assignment.waveform;
-        oscillator.frequency.setValueAtTime(assignment.frequencyHz, when);
-        oscillator.connect(gainNode);
-        source = oscillator;
-      } else {
-        const buffer = sampleBuffers2[assignment.sampleId];
-        if (!buffer) {
-          voices.push({ event, startTime: when, stopTime: stopAt, assignment: { mode: "silent" }, source: null });
-          continue;
-        }
-        const bufferSource = audioContext2.createBufferSource();
-        bufferSource.buffer = buffer;
-        if (assignment.mode === "sample") {
-          bufferSource.playbackRate.value = assignment.playbackRate;
-          if (assignment.loop) {
-            bufferSource.loop = true;
-            bufferSource.loopStart = 0;
-            bufferSource.loopEnd = Math.max(0.1, buffer.duration - 0.1);
-          }
-        }
-        bufferSource.connect(gainNode);
-        source = bufferSource;
-      }
+      const oscillator = audioContext2.createOscillator();
+      oscillator.type = assignment.waveform;
+      oscillator.frequency.setValueAtTime(assignment.frequencyHz, when);
+      oscillator.connect(gainNode);
       const baseGain = assignment.baseGain;
       const velocityScale = Math.max(0.08, Math.min(1, event.velocity / 110));
       const volumeScale = Math.max(0, Math.min(1, event.channelVolume / 127));
@@ -869,9 +777,9 @@
       gainNode.gain.linearRampToValueAtTime(dynamicGain, when + attack);
       gainNode.gain.setValueAtTime(dynamicGain, Math.max(when + attack, stopAt - release));
       gainNode.gain.exponentialRampToValueAtTime(1e-4, stopAt);
-      source.start(when);
-      source.stop(stopAt + 0.02);
-      voices.push({ event, startTime: when, stopTime: stopAt, assignment, source });
+      oscillator.start(when);
+      oscillator.stop(stopAt + 0.02);
+      voices.push({ event, startTime: when, stopTime: stopAt, assignment, source: oscillator });
     }
     return voices;
   }
@@ -2057,32 +1965,7 @@
   }
 
   // docs-src/main.ts
-  var SAMPLE_IDS = [
-    "program_35_fretless_bass_f0",
-    "program_35_fretless_bass_f1",
-    "program_35_fretless_bass_f2",
-    "program_35_fretless_bass_f3",
-    "program_35_fretless_bass_f4",
-    "program_50_string_ensemble_g2",
-    "program_50_string_ensemble_g3",
-    "program_50_string_ensemble_g4",
-    "program_50_string_ensemble_g5",
-    "program_50_string_ensemble_g6",
-    "program_99_goblins_unicorn_c2",
-    "program_99_goblins_unicorn_c3",
-    "program_99_goblins_unicorn_c4",
-    "program_99_goblins_unicorn_c5",
-    "program_99_goblins_unicorn_c6",
-    "drum_42_closed_hihat",
-    "drum_46_open_hihat",
-    "drum_49_crash_cymbal",
-    "drum_51_ride_cymbal",
-    "drum_54_tambourine",
-    "drum_69_cabasa"
-  ];
   var audioContext = null;
-  var sampleBuffers = {};
-  var samplesLoaded = false;
   function log(message) {
     const pane = document.getElementById("log");
     pane.textContent += message + "\n";
@@ -2094,21 +1977,6 @@
       audioContext = new AudioContext();
     }
     return audioContext;
-  }
-  async function ensureSamplesLoaded() {
-    if (samplesLoaded) return;
-    const ctx = getAudioContext();
-    log(`Loading ${SAMPLE_IDS.length} sample files from ./samples/ ...`);
-    await Promise.all(
-      SAMPLE_IDS.map(async (id) => {
-        const response = await fetch(`./samples/${id}.ogg`);
-        if (!response.ok) throw new Error(`Failed to fetch ${id}.ogg: ${response.status}`);
-        const arrayBuffer = await response.arrayBuffer();
-        sampleBuffers[id] = await ctx.decodeAudioData(arrayBuffer);
-      })
-    );
-    samplesLoaded = true;
-    log("All samples decoded and ready.");
   }
   function makeNoteEvent(overrides) {
     return {
@@ -2159,24 +2027,19 @@
     );
   }
   async function playNoteEvents(events, label) {
-    await ensureSamplesLoaded();
     const ctx = getAudioContext();
     await ctx.resume();
     const song = { events, infoEvents: [], tempoMap: [], tracks: [], durationSeconds: events.reduce((m, e) => Math.max(m, e.start + e.duration), 0) };
     log(`--- Playing: ${label} ---`);
     for (const event of events) {
       const assignment = resolvePlaybackAssignment(event, {}, "gm");
-      if (assignment.mode === "sample") {
-        log(`  note ${event.note} -> SAMPLE "${assignment.sampleId}" (zone root ${assignment.rootNote}), playbackRate=${assignment.playbackRate.toFixed(3)}`);
-      } else if (assignment.mode === "wave") {
+      if (assignment.mode === "wave") {
         log(`  note ${event.note} -> OSCILLATOR waveform=${assignment.waveform}, freq=${assignment.frequencyHz.toFixed(1)}Hz`);
-      } else if (assignment.mode === "drum") {
-        log(`  note ${event.note} -> DRUM sample "${assignment.sampleId}"`);
       } else {
         log(`  note ${event.note} -> SILENT (unexpected)`);
       }
     }
-    const voices = scheduleSong(ctx, sampleBuffers, song, { profile: "gm" });
+    const voices = scheduleSong(ctx, song, { profile: "gm" });
     log(`  scheduled ${voices.length} voice(s) via scheduleSong().`);
   }
   async function playTestPhrase(program, label) {
@@ -2199,14 +2062,11 @@
       const midiBytes = songToMidiBytes(song);
       const parsed = parseMidiFile(midiBytes);
       log(`  midi-forge produced ${song.notes.length} notes; parsed back ${parsed.events.length} events.`);
-      await ensureSamplesLoaded();
       const ctx = getAudioContext();
       await ctx.resume();
-      const sampleModeCount = parsed.events.filter((e) => resolvePlaybackAssignment(e, {}, "gm").mode === "sample").length;
       const waveModeCount = parsed.events.filter((e) => resolvePlaybackAssignment(e, {}, "gm").mode === "wave").length;
-      const drumModeCount = parsed.events.filter((e) => resolvePlaybackAssignment(e, {}, "gm").mode === "drum").length;
-      log(`  resolution breakdown: ${sampleModeCount} sample, ${waveModeCount} oscillator, ${drumModeCount} drum.`);
-      const voices = scheduleSong(ctx, sampleBuffers, parsed, { profile: "gm" });
+      log(`  resolution breakdown: ${waveModeCount} oscillator voice(s) (pure-oscillator engine \u2014 no sample bank).`);
+      const voices = scheduleSong(ctx, parsed, { profile: "gm" });
       log(`  scheduleSong() scheduled ${voices.length} voice(s) for this song.`);
     } catch (error) {
       log(`ERROR playing forge song: ${error.message}`);
@@ -2224,12 +2084,13 @@
   }
   function init() {
     log("Demo page loaded. Click any button to start audio (browsers require a user gesture).");
-    wireButton("btn-sample-35", () => playTestPhrase(35, `SAMPLED: ${programName(35)}`));
-    wireButton("btn-sample-50", () => playTestPhrase(50, `SAMPLED: ${programName(50)}`));
-    wireButton("btn-sample-99", () => playTestPhrase(99, `SAMPLED: ${programName(99)}`));
-    wireButton("btn-wave-0", () => playTestPhrase(0, `OSCILLATOR FALLBACK: ${programName(0)}`));
-    wireButton("btn-wave-73", () => playTestPhrase(73, `OSCILLATOR FALLBACK: ${programName(73)}`));
-    wireButton("btn-wave-81", () => playTestPhrase(81, `OSCILLATOR FALLBACK: ${programName(81)}`));
+    log("This package is pure-oscillator: every program below plays through the oscillator fallback.");
+    wireButton("btn-wave-0", () => playTestPhrase(0, `OSCILLATOR: ${programName(0)}`));
+    wireButton("btn-wave-35", () => playTestPhrase(35, `OSCILLATOR: ${programName(35)}`));
+    wireButton("btn-wave-50", () => playTestPhrase(50, `OSCILLATOR: ${programName(50)}`));
+    wireButton("btn-wave-73", () => playTestPhrase(73, `OSCILLATOR: ${programName(73)}`));
+    wireButton("btn-wave-81", () => playTestPhrase(81, `OSCILLATOR: ${programName(81)}`));
+    wireButton("btn-wave-99", () => playTestPhrase(99, `OSCILLATOR: ${programName(99)}`));
     wireButton("btn-forge-80s", () => playForgeSong("midi-player-demo-80s", "80s"));
     wireButton("btn-forge-lounge", () => playForgeSong("midi-player-demo-lounge", "lounge-jazz"));
     wireButton("btn-forge-aerobics", () => playForgeSong("midi-player-demo-aerobics", "aerobics"));
@@ -2237,7 +2098,6 @@
       if (audioContext) {
         void audioContext.close().then(() => {
           audioContext = null;
-          samplesLoaded = false;
           log("Audio context closed (stop all).");
         });
       }

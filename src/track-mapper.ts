@@ -5,7 +5,10 @@
  * keyword/program heuristics, plus a JSON-serializable save/load format for
  * a `TrackSoundMap` (the original persisted this into its own session/URL
  * state via `index-session.js`; here it's a small explicit API any host
- * app can wire to localStorage, a file, a query param, etc).
+ * app can wire to localStorage, a file, a query param, etc). The
+ * `program:N` shorthand no longer selects a sample (there is no sample
+ * bank) — it's kept as a role/label hint for a Track Sound Mapper UI; every
+ * note ultimately plays through the oscillator fallback.
  */
 import type { NormalizedSoundChoice, TrackSoundChoice, TrackSoundMap, TrackSummary, WaveformName } from './types.ts';
 import { normalizeTrackSoundChoice } from './sample-bank.ts';

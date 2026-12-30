@@ -2,10 +2,8 @@
  * Shared types for the parsed MIDI song model and playback assignment.
  *
  * This model is a direct TypeScript port of the plain-object shape produced
- * by `parseMidiFile()` in Lewis's original
- * the original player `soundtrack/soundtrack-webaudio.js`
- * (the "Shoomi's Soundtrack" player) — see README "Reference: the original
- * player" for where this came from.
+ * by `parseMidiFile()` in Lewis's original browser MIDI player — see README
+ * "Reference: the original player" for where this came from.
  */
 
 export type MidiEventType =
@@ -150,12 +148,10 @@ export interface NormalizedSoundChoice {
   drumMap: Record<number, number>;
 }
 
-/** What the playback engine resolved for a given note: either play (a
- * pitch-shifted slice of) a recorded/synthesized sample, or fall back to an
- * oscillator waveform, or play a drum-kit sample verbatim (drums are never
- * pitch-shifted into melodic territory). */
+/** What the playback engine resolved for a given note: a synthesized
+ * oscillator voice (melodic or a synthesized drum hit), or silence. There
+ * is no sample bank — every GM program and every drum note resolves
+ * through the oscillator fallback. */
 export type PlaybackAssignment =
-  | { mode: 'sample'; sampleId: string; rootNote: number; playbackRate: number; baseGain: number; loop: boolean }
   | { mode: 'wave'; waveform: WaveformName; frequencyHz: number; baseGain: number }
-  | { mode: 'drum'; sampleId: string; baseGain: number }
   | { mode: 'silent' };

@@ -1,25 +1,21 @@
 {
   "name": "@avioweave/midi-player",
-  "version": "0.1.0",
-  "description": "Standalone, npm-packageable browser MIDI player: pitch-shifts a small set of synthesized/recorded samples per GM program, falls back to oscillators. Note: the 3 current instrument samples are unverified third-party patches with unaudited per-file licensing, flagged for replacement — see README 'Known licensing issue'.",
+  "version": "0.2.0",
+  "description": "Standalone, npm-packageable browser MIDI player: resolves every General MIDI program to a synthesized oscillator voice (pure-oscillator engine, no sample bank).",
   "type": "module",
   "license": "MIT",
   "main": "src/index.ts",
   "types": "src/index.ts",
   "files": [
-    "src",
-    "assets"
+    "src"
   ],
   "exports": {
-    ".": "./src/index.ts",
-    "./assets/*": "./assets/*"
+    ".": "./src/index.ts"
   },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build:demo:samples": "mkdir -p docs/samples && cp assets/samples/*.ogg docs/samples/",
-    "build:demo:bundle": "esbuild docs-src/main.ts --bundle --outfile=docs/bundle.js --format=iife --target=es2020 --sourcemap",
-    "build:demo": "pnpm run build:demo:samples && pnpm run build:demo:bundle"
+    "build:demo": "esbuild docs-src/main.ts --bundle --outfile=docs/bundle.js --format=iife --target=es2020 --sourcemap"
   },
   "devDependencies": {
     "@avioweave/midi-forge": "github:avioweave/midi-forge#main",

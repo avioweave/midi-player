@@ -15,12 +15,10 @@ export {
   pitchBendValueToSemitones,
 } from './pitch.ts';
 export {
-  INSTRUMENT_SAMPLES,
-  DRUM_SAMPLES,
-  DRUM_FALLBACK_MAP,
   WAVEFORM_DEFS,
-  resolveDrumSample,
-  resolveZoneForNote,
+  DRUM_WAVEFORM_DEFS,
+  DRUM_FALLBACK_MAP,
+  resolveDrumWaveform,
   normalizeTrackSoundChoice,
   resolvePlaybackAssignment,
 } from './sample-bank.ts';
@@ -33,10 +31,8 @@ export {
 export { scheduleSong } from './engine.ts';
 export type {
   AudioContextLike,
-  AudioBufferLike,
   AudioNodeLike,
   AudioParamLike,
-  BufferSourceNodeLike,
   OscillatorNodeLike,
   GainNodeLike,
   ScheduledVoice,
@@ -57,4 +53,4 @@ export type {
   PlaybackAssignment,
 } from './types.ts';
 export type { TrackSoundMapperSaveFile } from './track-mapper.ts';
-export type { SampleZone, SampleDefinition, InstrumentSampleBank, DrumSampleDefinition } from './sample-bank.ts';
+export type { DrumWaveformDefinition } from './sample-bank.ts';
