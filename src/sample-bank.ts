@@ -62,7 +62,7 @@ export interface DrumSampleDefinition {
  * Multi-zone sample bank per covered GM program (avioweave/avioweave#22
  * follow-up: Lewis confirmed this direction — see README "Sound design:
  * multi-zone samples" for the full rationale). Still exactly 3 covered
- * programs, still no third-party soundbank, still a handful of small
+ * programs, still a handful of small
  * files — but each program now has 5 "zone" samples instead of 1, each
  * recorded/derived at its own root note and only responsible for a local
  * slice of the MIDI note range. `resolvePlaybackAssignment()` picks the
@@ -85,16 +85,19 @@ export interface DrumSampleDefinition {
  * "chipmunk/demon" formant shift, `smoothing=on` for sustained tones), the
  * two new midpoint zones per program each exactly +/-12 semitones (pitch
  * factor 2.0 / 0.5) from that program's original root sample — NOT a cheap
- * linear resample, and NOT a third-party soundbank: every zone sample is
- * still derived from Lewis's own 3 original recordings. See the main
- * README for the exact ffmpeg invocation.
+ * linear resample. NOTE: despite the naming/comments elsewhere, the 3
+ * underlying source samples these zones are derived from are third-party
+ * unverified third-party patches with unaudited per-file licensing, not Lewis's own
+ * recordings — see README "Known licensing issue" before treating any of
+ * this bank as license-clean. See the main README for the exact ffmpeg
+ * invocation.
  *
  * - **Program 35 "Fretless Bass"**: zones at F0 (note 17), F1 (note 29),
- *   F2 (note 41, the original real recording), F3 (note 53), F4 (note 65).
+ *   F2 (note 41, the original source sample), F3 (note 53), F4 (note 65).
  * - **Program 50 "String Ensemble 1"**: zones at G2 (note 43), G3 (note 55),
- *   G4 (note 67, the original real recording), G5 (note 79), G6 (note 91).
+ *   G4 (note 67, the original source sample), G5 (note 79), G6 (note 91).
  * - **Program 99 "FX 6 (goblins)"**: zones at C2 (note 36), C3 (note 48),
- *   C4 (note 60, the original real recording), C5 (note 72), C6 (note 84).
+ *   C4 (note 60, the original source sample), C5 (note 72), C6 (note 84).
  */
 export const INSTRUMENT_SAMPLES: Readonly<Record<number, InstrumentSampleBank>> = {
   35: {
