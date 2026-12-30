@@ -1,5 +1,8 @@
 # AvioWeave MIDI Player
 
+<img src="icon.svg" width="72" height="72" alt="icon" align="right">
+
+
 A standalone, npm-packageable browser MIDI player: plays MIDI by pitch-shifting a small set of synthesized/recorded samples, no third-party soundbank.
 
 Part of the [AvioWeave](https://github.com/avioweave) family.
