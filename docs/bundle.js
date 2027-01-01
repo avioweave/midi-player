@@ -601,6 +601,44 @@
     "Applause",
     "Gunshot"
   ];
+  var DRUM_NAMES = {
+    35: "Acoustic BD",
+    36: "Bass Drum 1",
+    38: "Acoustic Snare",
+    40: "Electric Snare",
+    41: "Low Floor Tom",
+    42: "Closed HH",
+    43: "High Floor Tom",
+    44: "Pedal HH",
+    45: "Low Tom",
+    46: "Open HH",
+    47: "Low-Mid Tom",
+    48: "Hi-Mid Tom",
+    49: "Crash",
+    50: "High Tom",
+    51: "Ride",
+    52: "Chinese Cym",
+    53: "Ride Bell",
+    54: "Tambourine",
+    55: "Splash Cym",
+    56: "Cowbell",
+    57: "Crash 2",
+    58: "Vibraslap",
+    59: "Ride 2",
+    60: "Hi Bongo",
+    61: "Low Bongo",
+    62: "Mute Hi Conga",
+    63: "Open Hi Conga",
+    64: "Low Conga",
+    65: "High Timbale",
+    66: "Low Timbale",
+    67: "High Agogo",
+    68: "Low Agogo",
+    69: "Cabasa"
+  };
+  function getDrumName(note) {
+    return DRUM_NAMES[note] ?? "Percussion";
+  }
   function isDrumBankSelected(bankMsb, bankLsb) {
     return [120, 126, 127].includes(bankMsb) || [120, 126, 127].includes(bankLsb);
   }
@@ -745,43 +783,195 @@
     return Math.pow(2, total / 12);
   }
 
-  // src/engine.ts
+  // src/player.ts
   var MIN_ATTACK_SECONDS = 5e-3;
   var MIN_RELEASE_SECONDS = 0.03;
-  function scheduleSong(audioContext2, song, options = {}) {
+  var LOW_SHELF_FREQUENCY_HZ = 320;
+  var MID_PEAK_FREQUENCY_HZ = 1e3;
+  var MID_PEAK_Q = 0.9;
+  var HIGH_SHELF_FREQUENCY_HZ = 3200;
+  function createPlayer(audioContext2, song, options = {}) {
     const trackSoundMap = options.trackSoundMap ?? {};
     const profile = options.profile ?? "gm";
-    const startAt = options.startAt ?? audioContext2.currentTime;
-    const voices = [];
-    for (const event of song.events) {
-      const assignment = resolvePlaybackAssignment(event, trackSoundMap, profile);
-      const when = startAt + event.start;
-      const stopAt = when + Math.max(0.04, event.duration);
-      if (assignment.mode === "silent") {
-        voices.push({ event, startTime: when, stopTime: stopAt, assignment, source: null });
-        continue;
-      }
-      const gainNode = audioContext2.createGain();
-      gainNode.connect(audioContext2.destination);
-      const oscillator = audioContext2.createOscillator();
-      oscillator.type = assignment.waveform;
-      oscillator.frequency.setValueAtTime(assignment.frequencyHz, when);
-      oscillator.connect(gainNode);
-      const baseGain = assignment.baseGain;
-      const velocityScale = Math.max(0.08, Math.min(1, event.velocity / 110));
-      const volumeScale = Math.max(0, Math.min(1, event.channelVolume / 127));
-      const dynamicGain = baseGain * velocityScale * volumeScale;
-      const attack = MIN_ATTACK_SECONDS;
-      const release = MIN_RELEASE_SECONDS;
-      gainNode.gain.setValueAtTime(1e-4, when);
-      gainNode.gain.linearRampToValueAtTime(dynamicGain, when + attack);
-      gainNode.gain.setValueAtTime(dynamicGain, Math.max(when + attack, stopAt - release));
-      gainNode.gain.exponentialRampToValueAtTime(1e-4, stopAt);
-      oscillator.start(when);
-      oscillator.stop(stopAt + 0.02);
-      voices.push({ event, startTime: when, stopTime: stopAt, assignment, source: oscillator });
+    const durationMs = Math.max(0, song.duration * 1e3);
+    const lowFilter = audioContext2.createBiquadFilter();
+    lowFilter.type = "lowshelf";
+    lowFilter.frequency.setValueAtTime(LOW_SHELF_FREQUENCY_HZ, audioContext2.currentTime);
+    lowFilter.gain.setValueAtTime(options.eq?.low?.gainDb ?? 0, audioContext2.currentTime);
+    const midFilter = audioContext2.createBiquadFilter();
+    midFilter.type = "peaking";
+    midFilter.frequency.setValueAtTime(MID_PEAK_FREQUENCY_HZ, audioContext2.currentTime);
+    midFilter.Q.setValueAtTime(MID_PEAK_Q, audioContext2.currentTime);
+    midFilter.gain.setValueAtTime(options.eq?.mid?.gainDb ?? 0, audioContext2.currentTime);
+    const highFilter = audioContext2.createBiquadFilter();
+    highFilter.type = "highshelf";
+    highFilter.frequency.setValueAtTime(HIGH_SHELF_FREQUENCY_HZ, audioContext2.currentTime);
+    highFilter.gain.setValueAtTime(options.eq?.high?.gainDb ?? 0, audioContext2.currentTime);
+    lowFilter.connect(midFilter);
+    midFilter.connect(highFilter);
+    highFilter.connect(audioContext2.destination);
+    function makeEqBandControl(filter) {
+      return {
+        filter,
+        getGainDb() {
+          return filter.gain.value;
+        },
+        setGainDb(db) {
+          filter.gain.setValueAtTime(db, audioContext2.currentTime);
+        }
+      };
     }
-    return voices;
+    const eq = {
+      low: makeEqBandControl(lowFilter),
+      mid: makeEqBandControl(midFilter),
+      high: makeEqBandControl(highFilter)
+    };
+    const trackVolumes = /* @__PURE__ */ new Map();
+    for (const summary of song.trackSummaries) {
+      trackVolumes.set(summary.index, options.trackVolumes?.[summary.index] ?? 1);
+    }
+    let state = "idle";
+    let baseOffsetMs = 0;
+    let startedAtAudioTime = 0;
+    let activeVoices = [];
+    const timeUpdateCallbacks = /* @__PURE__ */ new Set();
+    let timeUpdateTimer = null;
+    function clampMs(ms) {
+      return Math.min(durationMs, Math.max(0, ms));
+    }
+    function computeCurrentTimeMs() {
+      if (state !== "playing") {
+        return clampMs(baseOffsetMs);
+      }
+      const elapsedMs = Math.max(0, (audioContext2.currentTime - startedAtAudioTime) * 1e3);
+      return clampMs(baseOffsetMs + elapsedMs);
+    }
+    function stopActiveVoices() {
+      for (const voice of activeVoices) {
+        try {
+          voice.oscillator.stop(audioContext2.currentTime);
+        } catch {
+        }
+        voice.oscillator.onended = null;
+      }
+      activeVoices = [];
+    }
+    function noteIsAudible(event, offsetSeconds) {
+      return event.start + event.duration > offsetSeconds;
+    }
+    function scheduleFrom(offsetMs) {
+      stopActiveVoices();
+      const offsetSeconds = offsetMs / 1e3;
+      const startAt = audioContext2.currentTime;
+      for (const event of song.events) {
+        if (!noteIsAudible(event, offsetSeconds)) continue;
+        const assignment = resolvePlaybackAssignment(event, trackSoundMap, profile);
+        if (assignment.mode === "silent") continue;
+        const eventStartOffsetSeconds = Math.max(0, event.start - offsetSeconds);
+        const when = startAt + eventStartOffsetSeconds;
+        const remainingDurationSeconds = event.start + event.duration - Math.max(event.start, offsetSeconds);
+        const stopAt = when + Math.max(0.04, remainingDurationSeconds);
+        const gainNode = audioContext2.createGain();
+        gainNode.connect(lowFilter);
+        const oscillator = audioContext2.createOscillator();
+        oscillator.type = assignment.waveform;
+        oscillator.frequency.setValueAtTime(assignment.frequencyHz, when);
+        oscillator.connect(gainNode);
+        const baseGain = assignment.baseGain;
+        const velocityScale = Math.max(0.08, Math.min(1, event.velocity / 110));
+        const volumeScale = Math.max(0, Math.min(1, event.channelVolume / 127));
+        const trackVolume = trackVolumes.get(event.trackIndex) ?? 1;
+        const dynamicGain = baseGain * velocityScale * volumeScale * trackVolume;
+        const attack = MIN_ATTACK_SECONDS;
+        const release = MIN_RELEASE_SECONDS;
+        gainNode.gain.setValueAtTime(1e-4, when);
+        gainNode.gain.linearRampToValueAtTime(dynamicGain, when + attack);
+        gainNode.gain.setValueAtTime(dynamicGain, Math.max(when + attack, stopAt - release));
+        gainNode.gain.exponentialRampToValueAtTime(1e-4, stopAt);
+        oscillator.start(when);
+        oscillator.stop(stopAt + 0.02);
+        activeVoices.push({ trackIndex: event.trackIndex, oscillator, gainNode });
+      }
+      baseOffsetMs = offsetMs;
+      startedAtAudioTime = startAt;
+    }
+    function emitTimeUpdate(ms) {
+      for (const cb of timeUpdateCallbacks) cb(ms);
+    }
+    function startTimeUpdateLoop() {
+      if (timeUpdateTimer !== null) return;
+      timeUpdateTimer = setInterval(() => {
+        if (state !== "playing") return;
+        const ms = computeCurrentTimeMs();
+        emitTimeUpdate(ms);
+        if (ms >= durationMs) stop();
+      }, 100);
+    }
+    function stopTimeUpdateLoop() {
+      if (timeUpdateTimer !== null) {
+        clearInterval(timeUpdateTimer);
+        timeUpdateTimer = null;
+      }
+    }
+    function play() {
+      scheduleFrom(0);
+      state = "playing";
+      startTimeUpdateLoop();
+      emitTimeUpdate(0);
+    }
+    function pause() {
+      if (state !== "playing") return;
+      const ms = computeCurrentTimeMs();
+      stopActiveVoices();
+      baseOffsetMs = ms;
+      state = "paused";
+      emitTimeUpdate(ms);
+    }
+    function resume() {
+      if (state !== "paused") return;
+      scheduleFrom(baseOffsetMs);
+      state = "playing";
+      startTimeUpdateLoop();
+    }
+    function stop() {
+      stopActiveVoices();
+      baseOffsetMs = 0;
+      state = "stopped";
+      stopTimeUpdateLoop();
+      emitTimeUpdate(0);
+    }
+    function seek(ms) {
+      const clamped = clampMs(ms);
+      if (state === "playing") {
+        scheduleFrom(clamped);
+      } else {
+        baseOffsetMs = clamped;
+      }
+      emitTimeUpdate(clamped);
+    }
+    return {
+      play,
+      pause,
+      resume,
+      stop,
+      seek,
+      getCurrentTimeMs: computeCurrentTimeMs,
+      getDurationMs: () => durationMs,
+      getState: () => state,
+      onTimeUpdate(callback) {
+        timeUpdateCallbacks.add(callback);
+        return () => timeUpdateCallbacks.delete(callback);
+      },
+      setTrackVolume(trackIndex, volume) {
+        trackVolumes.set(trackIndex, volume);
+      },
+      getTrackVolume(trackIndex) {
+        return trackVolumes.get(trackIndex) ?? 1;
+      },
+      eq,
+      getActiveVoiceCount: () => activeVoices.length,
+      dispose: stopTimeUpdateLoop
+    };
   }
 
   // node_modules/.pnpm/@avioweave+midi-forge@https+++codeload.github.com+avioweave+midi-forge+tar.gz+14b0bc389c565ab80e6a1e11a982bb595ceac282/node_modules/@avioweave/midi-forge/src/hash/seed.ts
@@ -1966,6 +2156,11 @@
 
   // docs-src/main.ts
   var audioContext = null;
+  var player = null;
+  var currentSong = null;
+  var currentSongLabel = "No song loaded";
+  var scrubberDragging = false;
+  var animationFrameHandle = null;
   function log(message) {
     const pane = document.getElementById("log");
     pane.textContent += message + "\n";
@@ -1977,6 +2172,224 @@
       audioContext = new AudioContext();
     }
     return audioContext;
+  }
+  function formatMs(ms) {
+    const totalSeconds = Math.max(0, Math.round(ms / 1e3));
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+  }
+  function els() {
+    return {
+      playPause: document.getElementById("btn-play-pause"),
+      stop: document.getElementById("btn-transport-stop"),
+      rewind: document.getElementById("btn-rewind"),
+      forward: document.getElementById("btn-forward"),
+      open: document.getElementById("btn-open"),
+      eject: document.getElementById("btn-eject"),
+      fileInput: document.getElementById("file-open"),
+      scrubber: document.getElementById("scrubber"),
+      currentTime: document.getElementById("current-time"),
+      totalTime: document.getElementById("total-time"),
+      nowPlayingTitle: document.getElementById("now-playing-title"),
+      trackList: document.getElementById("track-list"),
+      eqLow: document.getElementById("eq-low"),
+      eqMid: document.getElementById("eq-mid"),
+      eqHigh: document.getElementById("eq-high"),
+      eqLowVal: document.getElementById("eq-low-val"),
+      eqMidVal: document.getElementById("eq-mid-val"),
+      eqHighVal: document.getElementById("eq-high-val")
+    };
+  }
+  function renderTrackList(song) {
+    const { trackList } = els();
+    trackList.innerHTML = "";
+    if (song.trackSummaries.length === 0) {
+      trackList.innerHTML = '<p class="legend">No tracks in this song.</p>';
+      return;
+    }
+    for (const summary of song.trackSummaries) {
+      const row = document.createElement("div");
+      row.className = "track-row";
+      const isDrumTrack = song.events.some((e) => e.trackIndex === summary.index && e.channel === 9);
+      let instrumentLabel;
+      if (isDrumTrack) {
+        const drumNotes = Array.from(
+          new Set(song.events.filter((e) => e.trackIndex === summary.index).map((e) => e.note))
+        );
+        instrumentLabel = drumNotes.length > 0 ? `Percussion (${drumNotes.slice(0, 3).map(getDrumName).join(", ")}${drumNotes.length > 3 ? ", \u2026" : ""})` : "Percussion";
+      } else if (summary.programValues.length > 0) {
+        const names = Array.from(new Set(summary.programValues)).map(
+          (p) => GENERAL_MIDI_PROGRAM_NAMES[p] ?? `Program ${p}`
+        );
+        instrumentLabel = names.join(", ");
+      } else {
+        instrumentLabel = summary.hasPlayableNotes ? "Unknown instrument" : "(no notes)";
+      }
+      const volumeSliderId = `track-volume-${summary.index}`;
+      row.innerHTML = `
+      <div class="track-row-main">
+        <span class="track-name">${summary.index + 1}. ${escapeHtml(summary.name || `Track ${summary.index + 1}`)}</span>
+        <span class="track-instrument">${escapeHtml(instrumentLabel)}</span>
+        <span class="track-meta">${summary.noteCount} note(s)</span>
+      </div>
+      <div class="track-row-volume">
+        <label for="${volumeSliderId}">Vol</label>
+        <input type="range" id="${volumeSliderId}" min="0" max="150" value="100" />
+      </div>
+    `;
+      trackList.appendChild(row);
+      const slider = row.querySelector(`#${volumeSliderId}`);
+      slider.addEventListener("input", () => {
+        if (!player) return;
+        player.setTrackVolume(summary.index, Number(slider.value) / 100);
+      });
+    }
+  }
+  function escapeHtml(text) {
+    const div = document.createElement("div");
+    div.textContent = text;
+    return div.innerHTML;
+  }
+  function updatePlayPauseLabel() {
+    const { playPause } = els();
+    if (!player) {
+      playPause.textContent = "\u25B6 Play";
+      playPause.disabled = true;
+      return;
+    }
+    playPause.disabled = false;
+    playPause.textContent = player.getState() === "playing" ? "\u23F8 Pause" : "\u25B6 Play";
+  }
+  function updateScrubberAndClock() {
+    const { scrubber, currentTime, totalTime } = els();
+    if (!player) return;
+    const ms = player.getCurrentTimeMs();
+    if (!scrubberDragging) {
+      scrubber.value = String(Math.round(ms));
+    }
+    currentTime.textContent = formatMs(ms);
+    totalTime.textContent = formatMs(player.getDurationMs());
+  }
+  function startAnimationLoop() {
+    if (animationFrameHandle !== null) return;
+    const tick = () => {
+      updateScrubberAndClock();
+      updatePlayPauseLabel();
+      animationFrameHandle = requestAnimationFrame(tick);
+    };
+    animationFrameHandle = requestAnimationFrame(tick);
+  }
+  function loadSong(song, label) {
+    if (player) {
+      player.stop();
+      player.dispose();
+      player = null;
+    }
+    currentSong = song;
+    currentSongLabel = label;
+    const ctx = getAudioContext();
+    player = createPlayer(ctx, song);
+    player.onTimeUpdate(() => updateScrubberAndClock());
+    const { scrubber, nowPlayingTitle } = els();
+    scrubber.min = "0";
+    scrubber.max = String(Math.max(1, Math.round(song.duration * 1e3)));
+    scrubber.value = "0";
+    nowPlayingTitle.textContent = label;
+    renderTrackList(song);
+    updatePlayPauseLabel();
+    updateScrubberAndClock();
+    log(`Loaded "${label}": ${song.trackSummaries.length} track(s), ${song.events.length} note(s), ${song.duration.toFixed(1)}s.`);
+  }
+  function ejectSong() {
+    if (player) {
+      player.stop();
+      player.dispose();
+      player = null;
+    }
+    currentSong = null;
+    currentSongLabel = "No song loaded";
+    const { scrubber, nowPlayingTitle, trackList, currentTime, totalTime } = els();
+    scrubber.value = "0";
+    scrubber.max = "1";
+    nowPlayingTitle.textContent = currentSongLabel;
+    trackList.innerHTML = '<p class="legend">Open a MIDI file or generate a test song to see its tracks here.</p>';
+    currentTime.textContent = "0:00";
+    totalTime.textContent = "0:00";
+    updatePlayPauseLabel();
+    log("Ejected. No song loaded.");
+  }
+  async function togglePlayPause() {
+    if (!player) return;
+    const ctx = getAudioContext();
+    await ctx.resume();
+    if (player.getState() === "playing") {
+      player.pause();
+    } else if (player.getState() === "paused") {
+      player.resume();
+    } else {
+      player.play();
+      startAnimationLoop();
+    }
+    updatePlayPauseLabel();
+  }
+  function handleStop() {
+    if (!player) return;
+    player.stop();
+    updatePlayPauseLabel();
+    updateScrubberAndClock();
+  }
+  function handleSeekBy(deltaMs) {
+    if (!player) return;
+    player.seek(player.getCurrentTimeMs() + deltaMs);
+    updateScrubberAndClock();
+  }
+  function wireTransport() {
+    const e = els();
+    e.playPause.addEventListener("click", () => void togglePlayPause());
+    e.stop.addEventListener("click", handleStop);
+    e.rewind.addEventListener("click", () => handleSeekBy(-1e4));
+    e.forward.addEventListener("click", () => handleSeekBy(1e4));
+    e.eject.addEventListener("click", ejectSong);
+    e.open.addEventListener("click", () => e.fileInput.click());
+    e.fileInput.addEventListener("change", async () => {
+      const file = e.fileInput.files?.[0];
+      if (!file) return;
+      try {
+        const bytes = await file.arrayBuffer();
+        const song = parseMidiFile(bytes);
+        loadSong(song, file.name);
+        startAnimationLoop();
+      } catch (error) {
+        log(`ERROR loading "${file.name}": ${error.message}`);
+      } finally {
+        e.fileInput.value = "";
+      }
+    });
+    e.scrubber.addEventListener("pointerdown", () => {
+      scrubberDragging = true;
+    });
+    e.scrubber.addEventListener("input", () => {
+      e.currentTime.textContent = formatMs(Number(e.scrubber.value));
+    });
+    const commitScrub = () => {
+      if (!player) return;
+      player.seek(Number(e.scrubber.value));
+      scrubberDragging = false;
+      updateScrubberAndClock();
+    };
+    e.scrubber.addEventListener("change", commitScrub);
+    e.scrubber.addEventListener("pointerup", commitScrub);
+    const wireEq = (slider, valueLabel, getBand) => {
+      slider.addEventListener("input", () => {
+        const db = Number(slider.value);
+        valueLabel.textContent = `${db > 0 ? "+" : ""}${db} dB`;
+        getBand()?.setGainDb(db);
+      });
+    };
+    wireEq(e.eqLow, e.eqLowVal, () => player?.eq.low ?? null);
+    wireEq(e.eqMid, e.eqMidVal, () => player?.eq.mid ?? null);
+    wireEq(e.eqHigh, e.eqHighVal, () => player?.eq.high ?? null);
   }
   function makeNoteEvent(overrides) {
     return {
@@ -2018,59 +2431,58 @@
   function buildTestPhraseEvents(program, baseNote) {
     const intervals = [0, 4, 7, 12];
     return intervals.map(
-      (interval, index) => makeNoteEvent({
-        program,
-        note: baseNote + interval,
-        start: index * 0.45,
-        duration: 0.4
-      })
+      (interval, index) => makeNoteEvent({ program, note: baseNote + interval, start: index * 0.45, duration: 0.4 })
     );
-  }
-  async function playNoteEvents(events, label) {
-    const ctx = getAudioContext();
-    await ctx.resume();
-    const song = { events, infoEvents: [], tempoMap: [], tracks: [], durationSeconds: events.reduce((m, e) => Math.max(m, e.start + e.duration), 0) };
-    log(`--- Playing: ${label} ---`);
-    for (const event of events) {
-      const assignment = resolvePlaybackAssignment(event, {}, "gm");
-      if (assignment.mode === "wave") {
-        log(`  note ${event.note} -> OSCILLATOR waveform=${assignment.waveform}, freq=${assignment.frequencyHz.toFixed(1)}Hz`);
-      } else {
-        log(`  note ${event.note} -> SILENT (unexpected)`);
-      }
-    }
-    const voices = scheduleSong(ctx, song, { profile: "gm" });
-    log(`  scheduled ${voices.length} voice(s) via scheduleSong().`);
   }
   async function playTestPhrase(program, label) {
     try {
       const events = [
         ...buildTestPhraseEvents(program, 48),
-        ...buildTestPhraseEvents(program, 60).map((e) => ({ ...e, start: e.start + 2.2 })),
-        ...buildTestPhraseEvents(program, 72).map((e) => ({ ...e, start: e.start + 4.4 }))
+        ...buildTestPhraseEvents(program, 60).map((ev) => ({ ...ev, start: ev.start + 2.2 })),
+        ...buildTestPhraseEvents(program, 72).map((ev) => ({ ...ev, start: ev.start + 4.4 }))
       ];
-      await playNoteEvents(events, `${label} (program ${program}) \u2014 low/mid/high test phrase`);
+      const song = {
+        format: 0,
+        trackCount: 1,
+        division: 480,
+        duration: events.reduce((m, ev) => Math.max(m, ev.start + ev.duration), 0),
+        events,
+        infoEvents: [],
+        trackSummaries: [{ index: 0, name: label, hasPlayableNotes: true, noteCount: events.length, lyricCount: 0, programCount: 1, controlChangeCount: 0, tempoCount: 0, sysexCount: 0, metaCount: 0, programValues: [program], controlNumbers: [], descriptions: [] }],
+        textMetadata: { copyright: [], text: [], instrument: [] },
+        tempoMap: []
+      };
+      log(`--- Audition: ${label} (program ${program}) \u2014 low/mid/high test phrase ---`);
+      for (const event of events) {
+        const assignment = resolvePlaybackAssignment(event, {}, "gm");
+        if (assignment.mode === "wave") {
+          log(`  note ${event.note} -> OSCILLATOR waveform=${assignment.waveform}, freq=${assignment.frequencyHz.toFixed(1)}Hz`);
+        }
+      }
+      loadSong(song, `[dev tool] ${label}`);
+      const ctx = getAudioContext();
+      await ctx.resume();
+      player.play();
+      startAnimationLoop();
     } catch (error) {
       log(`ERROR playing ${label}: ${error.message}`);
-      console.error(error);
     }
   }
   async function playForgeSong(seed, genre) {
     try {
       log(`Generating midi-forge song: seed="${seed}" genre="${genre}" ...`);
-      const song = generateSong({ seed, genre });
-      const midiBytes = songToMidiBytes(song);
+      const forgeSong = generateSong({ seed, genre });
+      const midiBytes = songToMidiBytes(forgeSong);
       const parsed = parseMidiFile(midiBytes);
-      log(`  midi-forge produced ${song.notes.length} notes; parsed back ${parsed.events.length} events.`);
+      log(`  midi-forge produced ${forgeSong.notes.length} notes; parsed back ${parsed.events.length} events.`);
+      loadSong(parsed, `midi-forge: ${genre} (seed "${seed}")`);
       const ctx = getAudioContext();
       await ctx.resume();
-      const waveModeCount = parsed.events.filter((e) => resolvePlaybackAssignment(e, {}, "gm").mode === "wave").length;
-      log(`  resolution breakdown: ${waveModeCount} oscillator voice(s) (pure-oscillator engine \u2014 no sample bank).`);
-      const voices = scheduleSong(ctx, parsed, { profile: "gm" });
-      log(`  scheduleSong() scheduled ${voices.length} voice(s) for this song.`);
+      player.play();
+      startAnimationLoop();
+      log(`  now playing via the real player transport (play/pause/seek/scrubber all active).`);
     } catch (error) {
       log(`ERROR playing forge song: ${error.message}`);
-      console.error(error);
     }
   }
   function programName(program) {
@@ -2078,13 +2490,9 @@
   }
   function wireButton(id, handler) {
     const button = document.getElementById(id);
-    button.addEventListener("click", () => {
-      void handler();
-    });
+    button.addEventListener("click", () => void handler());
   }
-  function init() {
-    log("Demo page loaded. Click any button to start audio (browsers require a user gesture).");
-    log("This package is pure-oscillator: every program below plays through the oscillator fallback.");
+  function wireDevTools() {
     wireButton("btn-wave-0", () => playTestPhrase(0, `OSCILLATOR: ${programName(0)}`));
     wireButton("btn-wave-35", () => playTestPhrase(35, `OSCILLATOR: ${programName(35)}`));
     wireButton("btn-wave-50", () => playTestPhrase(50, `OSCILLATOR: ${programName(50)}`));
@@ -2094,16 +2502,14 @@
     wireButton("btn-forge-80s", () => playForgeSong("midi-player-demo-80s", "80s"));
     wireButton("btn-forge-lounge", () => playForgeSong("midi-player-demo-lounge", "lounge-jazz"));
     wireButton("btn-forge-aerobics", () => playForgeSong("midi-player-demo-aerobics", "aerobics"));
-    wireButton("btn-stop", () => {
-      if (audioContext) {
-        void audioContext.close().then(() => {
-          audioContext = null;
-          log("Audio context closed (stop all).");
-        });
-      }
-    });
+  }
+  function init() {
+    log("Demo page loaded. Open a MIDI file, or use a developer test tool below to load a song, then use the transport controls.");
+    ejectSong();
+    wireTransport();
+    wireDevTools();
     window.__midiPlayerDemoReady = true;
-    log("All buttons wired.");
+    log("All controls wired.");
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);

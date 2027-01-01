@@ -24,6 +24,7 @@ export interface AudioContextLike {
   readonly destination: AudioNodeLike;
   createGain(): GainNodeLike;
   createOscillator(): OscillatorNodeLike;
+  createBiquadFilter(): BiquadFilterNodeLike;
 }
 
 export interface AudioParamLike {
@@ -47,6 +48,16 @@ export interface OscillatorNodeLike extends AudioNodeLike {
   start(when?: number): void;
   stop(when?: number): void;
   onended: (() => void) | null;
+}
+
+/** A 3-band EQ filter node (low-shelf / mid-peaking / high-shelf). Real
+ * `BiquadFilterNode` satisfies this; see `test-support/audio-context-mock.ts`
+ * for the test double. */
+export interface BiquadFilterNodeLike extends AudioNodeLike {
+  type: string;
+  frequency: AudioParamLike;
+  Q: AudioParamLike;
+  gain: AudioParamLike;
 }
 
 /** One scheduled voice: the resolved assignment plus the actual audio

@@ -35,8 +35,18 @@ export type {
   AudioParamLike,
   OscillatorNodeLike,
   GainNodeLike,
+  BiquadFilterNodeLike,
   ScheduledVoice,
 } from './engine.ts';
+export { createPlayer } from './player.ts';
+export type {
+  PlayerState,
+  PlayerOptions,
+  PlayerController,
+  EqBandControl,
+  EqBandOptions,
+  EqOptions,
+} from './player.ts';
 export type {
   MidiEventType,
   NoteEvent,

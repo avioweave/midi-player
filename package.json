@@ -1,6 +1,6 @@
 {
   "name": "@avioweave/midi-player",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Standalone, npm-packageable browser MIDI player: resolves every General MIDI program to a synthesized oscillator voice (pure-oscillator engine, no sample bank).",
   "type": "module",
   "license": "MIT",

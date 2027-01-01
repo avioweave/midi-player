@@ -33,19 +33,22 @@ fallback for notes without a dedicated voice.
 
 **https://avioweave.github.io/midi-player/**
 
-A real, working demo page — `docs/index.html` + an esbuild bundle of `docs-src/main.ts`, both built
-from and consuming this package's real public API (`src/index.ts`'s `parseMidiFile`/`scheduleSong`/
-`resolvePlaybackAssignment`, not a dev-only shortcut). It lets you audition several GM programs
-through the oscillator fallback at low/mid/high pitch, and plays 3 full test songs generated live by
-[avioweave/midi-forge](https://github.com/avioweave/midi-forge)'s real `generateSong()` +
-`songToMidiBytes()` (seeded, one per genre preset: `80s`, `lounge-jazz`, `aerobics`) through this
-package's real `parseMidiFile()`/`scheduleSong()` pipeline — the same path
-`tests/midi-forge-integration.test.ts` exercises, just with real audio instead of a mock
-`AudioContext`. midi-forge (already a devDependency for the integration test) was used instead of a
-bundled `.mid` file so the demo always has fresh, varied, non-trivial songs without maintaining a
-sample MIDI file by hand. A live log pane on the page prints, per note, which GM program resolved to
-which oscillator waveform/frequency — so the routing can be verified by reading the page/devtools
-console, not just by ear.
+A real, player-first demo page — `docs/index.html` + an esbuild bundle of `docs-src/main.ts`, both
+built from and consuming this package's real public API (`src/index.ts`'s `parseMidiFile`/
+`createPlayer`/`scheduleSong`/`resolvePlaybackAssignment`, not a dev-only shortcut). The page is a
+transport-first player, not a test-song showcase:
+
+- Play/Pause toggle, Stop, Rewind (-10s), Fast-forward (+10s), Open (load your own `.mid` file) /
+  Eject.
+- A draggable progress scrubber — click or drag to seek, updates live during playback.
+- A real 3-band equalizer (low-shelf / mid-peaking / high-shelf `BiquadFilterNode`s) wired live into
+  the playback signal chain, with per-band gain sliders.
+- A "now playing" track list pulled straight from the loaded song's real `ParsedSong.trackSummaries`
+  (name, resolved instrument/percussion label, note count), each with its own live volume slider.
+- A collapsed "developer test tools" section (GM program audition buttons, full test songs generated
+  live by [avioweave/midi-forge](https://github.com/avioweave/midi-forge)'s real `generateSong()` +
+  `songToMidiBytes()`) — still fully functional, just demoted out of the main view since the page is
+  a player now, not a test harness.
 
 Rebuilding the demo after a source change: `pnpm run build:demo` (re-bundles `docs-src/main.ts`
 into `docs/bundle.js` with esbuild) — GitHub Pages is configured to build from `main:/docs`, so
@@ -55,23 +58,32 @@ into `docs/bundle.js` with esbuild) — GitHub Pages is configured to build from
 
 ```bash
 pnpm install
-pnpm test        # pitch / program profiles / track mapper / parser / midi-forge integration
+pnpm test        # pitch / program profiles / track mapper / parser / player transport / midi-forge integration
 pnpm typecheck
 ```
 
 ```ts
-import { parseMidiFile, scheduleSong } from '@avioweave/midi-player';
+import { parseMidiFile, createPlayer } from '@avioweave/midi-player';
 
 const response = await fetch('song.mid');
 const song = parseMidiFile(await response.arrayBuffer());
 
 const audioContext = new AudioContext();
-scheduleSong(audioContext, song, { profile: 'gm' });
+const player = createPlayer(audioContext, song, { profile: 'gm' });
+
+player.onTimeUpdate((ms) => console.log('position', ms));
+player.play();        // play()/pause()/resume()/stop()/seek(ms) — real transport control
+player.seek(30_000);  // jump to 0:30
+player.setTrackVolume(0, 0.5);
+player.eq.mid.setGainDb(-6);
 ```
 
+`scheduleSong(audioContext, song, options)` (fire-and-forget, no transport control) is still
+exported unchanged for existing callers — `createPlayer()` is additive, not a breaking replacement.
+
 It plays [MIDI Forge](https://github.com/avioweave/midi-forge)'s output directly — midi-forge's
-`songToMidiBytes()` feeds straight into this package's `parseMidiFile()` /  `scheduleSong()`, proven
-in `tests/midi-forge-integration.test.ts`.
+`songToMidiBytes()` feeds straight into this package's `parseMidiFile()` / `createPlayer()` /
+`scheduleSong()`, proven in `tests/midi-forge-integration.test.ts`.
 
 ## What's in this package
 
@@ -82,7 +94,8 @@ in `tests/midi-forge-integration.test.ts`.
 | `src/pitch.ts` | Pure pitch-shift math (semitones -> playback rate, note -> Hz, pitch-bend -> semitones) — general-purpose utility; the engine computes oscillator frequency directly. | `tests/pitch.test.ts` |
 | `src/sample-bank.ts` | Oscillator/drum-voice data + `resolvePlaybackAssignment()` (what plays a given note: always a synthesized oscillator voice). | `tests/sample-bank.test.ts` + integration test |
 | `src/track-mapper.ts` | Track Sound Mapper suggestion heuristics + save/load. | `tests/track-mapper.test.ts` |
-| `src/engine.ts` | Thin Web Audio runtime layer (`scheduleSong`) — the only file that touches `AudioContext`; builds/starts oscillator nodes only. | `tests/midi-forge-integration.test.ts` |
+| `src/engine.ts` | Thin Web Audio runtime layer (`scheduleSong`) — the only file that touches `AudioContext`; builds/starts oscillator nodes only. Kept unchanged for backward compatibility. | `tests/midi-forge-integration.test.ts` |
+| `src/player.ts` | Transport-control player (`createPlayer`): play/pause/resume/stop/seek, per-track volume, a real 3-band EQ (`BiquadFilterNode` chain) in the signal path. Additive, built on the same note-scheduling model as `engine.ts`. | `tests/player.test.ts` |
 
 Splitting resolution logic (`sample-bank.ts`, `pitch.ts`, `program-profiles.ts`, `track-mapper.ts`,
 `midi-parser.ts`) from the Web Audio runtime (`engine.ts`) means almost everything is unit-testable

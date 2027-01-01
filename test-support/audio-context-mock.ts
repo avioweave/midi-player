@@ -1,17 +1,19 @@
 /**
  * A minimal, faithful-enough `AudioContextLike` mock for exercising the
- * real `engine.ts` scheduling code in plain Node (no browser, no audio
- * hardware). It implements exactly the methods/params `engine.ts` calls —
- * creating/connecting nodes, setting gain/frequency AudioParams, and
- * start/stop — and records every call so tests can assert on what the
- * engine actually did (nodes created, start times, gain values) without
- * needing to render real audio. There is no buffer-source mock: the
- * engine only ever creates oscillator voices.
+ * real `engine.ts` / `player.ts` scheduling code in plain Node (no browser,
+ * no audio hardware). It implements exactly the methods/params that code
+ * calls — creating/connecting nodes, setting gain/frequency/Q AudioParams,
+ * biquad filters, and start/stop — and records every call so tests can
+ * assert on what the engine actually did (nodes created, start times, gain
+ * values, which node connects to which) without needing to render real
+ * audio. There is no buffer-source mock: the engine only ever creates
+ * oscillator voices.
  */
 import type {
   AudioContextLike,
   AudioNodeLike,
   AudioParamLike,
+  BiquadFilterNodeLike,
   GainNodeLike,
   OscillatorNodeLike,
 } from '../src/engine.ts';
@@ -19,6 +21,11 @@ import type {
 export interface RecordedCall {
   kind: 'oscillator.start' | 'oscillator.stop';
   when: number;
+}
+
+export interface RecordedConnection {
+  from: AudioNodeLike;
+  to: AudioNodeLike;
 }
 
 function createAudioParam(initial: number): AudioParamLike {
@@ -40,37 +47,49 @@ function createAudioParam(initial: number): AudioParamLike {
   return param;
 }
 
-function createNode(): AudioNodeLike {
+export interface MockAudioContext extends AudioContextLike {
+  currentTime: number;
+  calls: RecordedCall[];
+  connections: RecordedConnection[];
+  oscillatorsCreated: number;
+  gainNodesCreated: number;
+  biquadFiltersCreated: number;
+}
+
+function createNode(connections: RecordedConnection[]): AudioNodeLike {
   return {
-    connect(destination) {
+    // Regular function (not an arrow) so `this` resolves to whatever
+    // object the method is actually called on — important because every
+    // concrete node (gain/oscillator/biquad) below is built by spreading
+    // this base node's `connect` into a *new* object; closing over the
+    // base object here instead of using `this` would record the wrong
+    // (never-otherwise-referenced) node identity in `connections`.
+    connect(destination: AudioNodeLike) {
+      connections.push({ from: this as AudioNodeLike, to: destination });
       return destination;
     },
   };
 }
 
-export interface MockAudioContext extends AudioContextLike {
-  currentTime: number;
-  calls: RecordedCall[];
-  oscillatorsCreated: number;
-  gainNodesCreated: number;
-}
-
 export function createMockAudioContext(): MockAudioContext {
   const calls: RecordedCall[] = [];
+  const connections: RecordedConnection[] = [];
   const context: MockAudioContext = {
     currentTime: 0,
-    destination: createNode(),
+    destination: createNode(connections),
     calls,
+    connections,
     oscillatorsCreated: 0,
     gainNodesCreated: 0,
+    biquadFiltersCreated: 0,
     createGain(): GainNodeLike {
       context.gainNodesCreated += 1;
-      return { ...createNode(), gain: createAudioParam(1) };
+      return { ...createNode(connections), gain: createAudioParam(1) };
     },
     createOscillator(): OscillatorNodeLike {
       context.oscillatorsCreated += 1;
       const node: OscillatorNodeLike = {
-        ...createNode(),
+        ...createNode(connections),
         type: 'sine',
         frequency: createAudioParam(440),
         onended: null,
@@ -82,6 +101,16 @@ export function createMockAudioContext(): MockAudioContext {
         },
       };
       return node;
+    },
+    createBiquadFilter(): BiquadFilterNodeLike {
+      context.biquadFiltersCreated += 1;
+      return {
+        ...createNode(connections),
+        type: 'peaking',
+        frequency: createAudioParam(1000),
+        Q: createAudioParam(1),
+        gain: createAudioParam(0),
+      };
     },
   };
   return context;
