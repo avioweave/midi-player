@@ -1,0 +1,326 @@
+/**
+ * Prototype, opt-in piano voice: a register-aware multi-oscillator note with
+ * real damper/sustain-pedal (MIDI CC64) behavior, instead of the fixed
+ * note-off-ends-the-note release `scheduleSong()` uses today.
+ *
+ * This is deliberately additive and separate from `engine.ts` /
+ * `sample-bank.ts`: it does not change `scheduleSong()`, `parseMidiFile()`,
+ * or any existing exported type. Forgotten Staves (and anything else already
+ * depending on this package) keeps working unmodified. A caller opts into
+ * this voice explicitly by calling `schedulePianoSong()` / `schedulePianoVoice()`
+ * instead of `scheduleSong()`.
+ *
+ * Grounding: see `docs/piano-acoustics-research.md` for the cited acoustic
+ * claims this file encodes (damper-pedal behavior, register-dependent decay
+ * and string count, stretched/inharmonic partials, and velocity-driven
+ * brightness). Every numeric constant/profile below is a simplified,
+ * representative approximation of the cited literature, not a measurement
+ * of a specific real piano -- see the research doc's "What this prototype
+ * does not do" section for the explicitly scoped-out follow-up work
+ * (sostenuto/soft-pedal wiring, full 88-key register table, measured
+ * per-note inharmonicity, two-stage soundboard decay).
+ */
+import type { AudioContextLike, AudioNodeLike, AudioParamLike, GainNodeLike, OscillatorNodeLike } from './engine.ts';
+import { midiNoteToFrequencyHz } from './pitch.ts';
+import type { InfoEvent, NoteEvent, ParsedSong } from './types.ts';
+
+const SUSTAIN_PEDAL_CONTROLLER = 64;
+/** MIDI switch convention used by CC64/66/67: 0-63 = off/up, 64-127 = on/down. */
+const PEDAL_DOWN_THRESHOLD = 64;
+
+const MIN_ATTACK_SECONDS = 0.005;
+/** Safety cap so a song that never sends a pedal-up before it ends still
+ * stops cleanly instead of scheduling an oscillator to run forever. */
+const MAX_PEDAL_HANG_SECONDS = 20;
+
+/** A single sustain-pedal (CC64) transition on one MIDI channel, with its
+ * time in seconds (same time base as `NoteEvent.start`/`ParsedSong.infoEvents`). */
+export interface PedalEvent {
+  channel: number;
+  /** Seconds from the start of the song. */
+  start: number;
+  /** true = pedal pressed (dampers lifted, value >= 64); false = released. */
+  down: boolean;
+}
+
+/**
+ * Pulls every CC64 (damper/sustain) transition for a channel out of a
+ * `ParsedSong`'s already-parsed `infoEvents` -- no changes to
+ * `midi-parser.ts` needed, because `parseMidiFile()` already records every
+ * control-change event with full timing (see
+ * docs/piano-acoustics-research.md section 1).
+ */
+export function extractSustainPedalEvents(song: ParsedSong, channel?: number): PedalEvent[] {
+  return song.infoEvents
+    .filter((event): event is InfoEvent & { channel: number; value: number } =>
+      event.type === 'controlChange' &&
+      event.controller === SUSTAIN_PEDAL_CONTROLLER &&
+      event.channel !== undefined &&
+      event.value !== undefined &&
+      (channel === undefined || event.channel === channel)
+    )
+    .map((event) => ({ channel: event.channel, start: event.start, down: event.value >= PEDAL_DOWN_THRESHOLD }))
+    .sort((left, right) => left.start - right.start);
+}
+
+/**
+ * The real acoustic rule (see docs/piano-acoustics-research.md section 2.1):
+ * the damper/sustain pedal lifts every damper for as long as it's held, so a
+ * note keeps ringing past its own note-off if the pedal is down at that
+ * moment -- it only actually starts releasing once the pedal comes back up
+ * (or never, if the pedal is never released; callers should clamp with
+ * `MAX_PEDAL_HANG_SECONDS` or their own cap). Pure function, no AudioContext
+ * needed, so it's directly unit-testable.
+ */
+export function resolveSustainReleaseTime(pedalEvents: PedalEvent[], channel: number, noteOffTime: number): number {
+  const channelEvents = pedalEvents.filter((event) => event.channel === channel);
+
+  let pedalDownAtNoteOff = false;
+  for (const event of channelEvents) {
+    if (event.start <= noteOffTime) pedalDownAtNoteOff = event.down;
+    else break;
+  }
+
+  if (!pedalDownAtNoteOff) return noteOffTime;
+
+  const nextRelease = channelEvents.find((event) => event.start > noteOffTime && !event.down);
+  return nextRelease ? nextRelease.start : noteOffTime + MAX_PEDAL_HANG_SECONDS;
+}
+
+/** Bass / tenor-mid / treble split and per-register synthesis profile. MIDI
+ * note 48 = C3, note 72 = C5 -- rough, representative breakpoints (see
+ * docs/piano-acoustics-research.md section 4.1 for the real string-count
+ * transitions this approximates; a production version would want the real
+ * per-key table for a specific instrument, not a 3-bucket split). */
+export interface PianoRegisterProfile {
+  /** Seconds for the note to decay naturally once actually released (pedal
+   * up, or pedal was never down). Longer in the bass, much shorter in the
+   * treble -- real, well-documented piano behavior (section 4.1). */
+  naturalDecaySeconds: number;
+  /** How many physical strings this register's notes normally have, used
+   * only to decide how many slightly-detuned unison oscillators to add. */
+  unisonStrings: 1 | 2 | 3;
+  /** Cents of detune between unison strings (beating/chorus character). */
+  unisonDetuneCents: number;
+  /** Fletcher's stiff-string inharmonicity coefficient B in
+   * f_n = n * f0 * sqrt(1 + B*n^2) -- larger for the stiffer, shorter
+   * treble strings, smaller for the long wound bass strings (section 4.2). */
+  inharmonicityCoefficient: number;
+  /** Relative gain of each harmonic partial (ratio 1 = fundamental) at
+   * moderate velocity, before the velocity/brightness adjustment below. */
+  partials: { ratio: number; gain: number }[];
+}
+
+const BASS_PROFILE: PianoRegisterProfile = {
+  naturalDecaySeconds: 6.5,
+  unisonStrings: 1,
+  unisonDetuneCents: 1.5,
+  inharmonicityCoefficient: 0.00015,
+  partials: [
+    { ratio: 1, gain: 1 },
+    { ratio: 2, gain: 0.85 },
+    { ratio: 3, gain: 0.55 },
+    { ratio: 4, gain: 0.3 },
+  ],
+};
+
+const MID_PROFILE: PianoRegisterProfile = {
+  naturalDecaySeconds: 3.2,
+  unisonStrings: 3,
+  unisonDetuneCents: 3,
+  inharmonicityCoefficient: 0.0006,
+  partials: [
+    { ratio: 1, gain: 1 },
+    { ratio: 2, gain: 0.6 },
+    { ratio: 3, gain: 0.3 },
+  ],
+};
+
+const TREBLE_PROFILE: PianoRegisterProfile = {
+  naturalDecaySeconds: 1.1,
+  unisonStrings: 3,
+  unisonDetuneCents: 5,
+  inharmonicityCoefficient: 0.0022,
+  partials: [
+    { ratio: 1, gain: 1 },
+    { ratio: 2, gain: 0.35 },
+  ],
+};
+
+/** MIDI note breakpoints for the bass/mid/treble split (roughly C3 and C5). */
+const BASS_TOP_NOTE = 47;
+const MID_TOP_NOTE = 71;
+
+/** Resolves the bass/tenor-mid/treble register profile for a MIDI note
+ * number. See `PianoRegisterProfile` docs and
+ * docs/piano-acoustics-research.md section 4 for the acoustic grounding and
+ * explicit caveats about this being a 3-bucket approximation. */
+export function getPianoRegisterProfile(note: number): PianoRegisterProfile {
+  if (note <= BASS_TOP_NOTE) return BASS_PROFILE;
+  if (note <= MID_TOP_NOTE) return MID_PROFILE;
+  return TREBLE_PROFILE;
+}
+
+/**
+ * Harder hammer strikes excite more energy in the upper partials, not just
+ * more overall loudness (docs/piano-acoustics-research.md section 3,
+ * Fletcher 1992/1999; Askenfelt & Jansson 1993). Returns a 0..1 brightness
+ * coefficient from a 0-127 MIDI velocity, used to scale upper-partial gain
+ * independently of the note's overall gain.
+ */
+export function velocityToBrightness(velocity: number): number {
+  return Math.max(0, Math.min(1, (velocity - 20) / 100));
+}
+
+/** Fletcher's stiff-string stretched-partial frequency:
+ * f_n = n * f0 * sqrt(1 + B*n^2) (docs/piano-acoustics-research.md section 4.2). */
+export function stretchedPartialFrequencyHz(fundamentalHz: number, partialRatio: number, inharmonicityCoefficient: number): number {
+  return partialRatio * fundamentalHz * Math.sqrt(1 + inharmonicityCoefficient * partialRatio * partialRatio);
+}
+
+/** One oscillator+gain pair the voice created for a single harmonic
+ * partial or unison string, kept so a caller/test can inspect it. */
+export interface PianoVoiceOscillator {
+  oscillator: OscillatorNodeLike;
+  gain: GainNodeLike;
+  partialRatio: number;
+  detuneCents: number;
+}
+
+/** Everything `schedulePianoVoice()` built and scheduled for one note. */
+export interface ScheduledPianoVoice {
+  event: NoteEvent;
+  registerProfile: PianoRegisterProfile;
+  startTime: number;
+  /** The note's own note-off time -- when the key was released. */
+  noteOffTime: number;
+  /** When the note actually starts releasing: equal to `noteOffTime` unless
+   * the sustain pedal was down at note-off, in which case it's the later
+   * pedal-up time (or `noteOffTime + MAX_PEDAL_HANG_SECONDS` if the pedal
+   * never comes back up) -- this is the field that proves sustain-pedal
+   * behavior differs from plain note-off. */
+  releaseStartTime: number;
+  /** When the oscillators are actually stopped (after the release tail). */
+  stopTime: number;
+  oscillators: PianoVoiceOscillator[];
+  noteGain: GainNodeLike;
+}
+
+export interface SchedulePianoVoiceOptions {
+  /** CC64 transitions for this note's channel (e.g. from
+   * `extractSustainPedalEvents()`). Omit/empty to ignore the pedal
+   * entirely, which reduces to note-off-ends-the-note, same as
+   * `scheduleSong()`. */
+  pedalEvents?: PedalEvent[];
+  /** Overrides the resolved register profile (mainly for tests). */
+  registerProfile?: PianoRegisterProfile;
+}
+
+/**
+ * Schedules one piano note as several detuned/harmonic oscillators (instead
+ * of `scheduleSong()`'s single plain oscillator), with a release that
+ * honors the damper/sustain pedal rather than always starting at note-off.
+ * Opt-in and additive: does not touch `scheduleSong()`/`AudioContextLike`.
+ */
+export function schedulePianoVoice(
+  audioContext: AudioContextLike,
+  event: NoteEvent,
+  options: SchedulePianoVoiceOptions = {}
+): ScheduledPianoVoice {
+  const registerProfile = options.registerProfile ?? getPianoRegisterProfile(event.note);
+  const pedalEvents = options.pedalEvents ?? [];
+
+  const startTime = event.start;
+  const noteOffTime = event.start + event.duration;
+  const releaseStartTime = resolveSustainReleaseTime(pedalEvents, event.channel, noteOffTime);
+  const stopTime = releaseStartTime + registerProfile.naturalDecaySeconds;
+
+  const fundamentalHz = midiNoteToFrequencyHz(event.note);
+  const brightness = velocityToBrightness(event.velocity);
+  const velocityGain = Math.max(0.08, Math.min(1, event.velocity / 110));
+
+  const noteGain = audioContext.createGain();
+  noteGain.connect(audioContext.destination);
+
+  const oscillators: PianoVoiceOscillator[] = [];
+
+  for (const partial of registerProfile.partials) {
+    // Harder strikes (higher brightness) boost upper partials relative to
+    // the fundamental -- the velocity-is-a-timbre-control behavior cited in
+    // docs/piano-acoustics-research.md section 3, not just a volume knob.
+    const isFundamental = partial.ratio === 1;
+    const brightnessWeight = isFundamental ? 1 : 0.4 + 0.6 * brightness;
+    const partialGain = partial.gain * brightnessWeight;
+    const partialFrequencyHz = stretchedPartialFrequencyHz(fundamentalHz, partial.ratio, registerProfile.inharmonicityCoefficient);
+
+    const unisonCount = isFundamental ? registerProfile.unisonStrings : 1;
+    for (let string = 0; string < unisonCount; string += 1) {
+      const detuneCents =
+        unisonCount > 1 ? (string - (unisonCount - 1) / 2) * registerProfile.unisonDetuneCents : 0;
+      const detunedFrequencyHz = partialFrequencyHz * Math.pow(2, detuneCents / 1200);
+
+      const oscillator = audioContext.createOscillator();
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(detunedFrequencyHz, startTime);
+
+      const partialGainNode = audioContext.createGain();
+      partialGainNode.gain.setValueAtTime(partialGain / unisonCount, startTime);
+      oscillator.connect(partialGainNode);
+      partialGainNode.connect(noteGain);
+
+      oscillator.start(startTime);
+      oscillator.stop(stopTime + 0.02);
+
+      oscillators.push({ oscillator, gain: partialGainNode, partialRatio: partial.ratio, detuneCents });
+    }
+  }
+
+  // Overall envelope: attack, hold through (at least) the note's own
+  // duration, then release starting at the *resolved* release time (which
+  // moves later than note-off whenever the sustain pedal is held) and decay
+  // over the register's natural decay time instead of a fixed short tail.
+  noteGain.gain.setValueAtTime(0.0001, startTime);
+  noteGain.gain.linearRampToValueAtTime(velocityGain, startTime + MIN_ATTACK_SECONDS);
+  noteGain.gain.setValueAtTime(velocityGain, Math.max(startTime + MIN_ATTACK_SECONDS, releaseStartTime));
+  noteGain.gain.exponentialRampToValueAtTime(0.0001, stopTime);
+
+  return { event, registerProfile, startTime, noteOffTime, releaseStartTime, stopTime, oscillators, noteGain };
+}
+
+export interface SchedulePianoSongOptions {
+  /** Restrict to one MIDI channel; omit to schedule every channel's notes
+   * (each channel's CC64 events are resolved independently). */
+  channel?: number;
+  startAt?: number;
+}
+
+/**
+ * Convenience wrapper: schedules every note in a `ParsedSong` with
+ * `schedulePianoVoice()`, resolving each channel's CC64 sustain-pedal
+ * events once up front. Additive alongside `scheduleSong()` -- callers
+ * choose one or the other per use case; nothing here is called by
+ * `scheduleSong()` or exported as a replacement for it.
+ */
+export function schedulePianoSong(
+  audioContext: AudioContextLike,
+  song: ParsedSong,
+  options: SchedulePianoSongOptions = {}
+): ScheduledPianoVoice[] {
+  const startAt = options.startAt ?? audioContext.currentTime;
+  const pedalEventsByChannel = new Map<number, PedalEvent[]>();
+
+  const events = options.channel === undefined ? song.events : song.events.filter((event) => event.channel === options.channel);
+
+  const voices: ScheduledPianoVoice[] = [];
+  for (const event of events) {
+    if (!pedalEventsByChannel.has(event.channel)) {
+      const shiftedPedalEvents = extractSustainPedalEvents(song, event.channel).map((pedal) => ({ ...pedal, start: pedal.start + startAt }));
+      pedalEventsByChannel.set(event.channel, shiftedPedalEvents);
+    }
+    const shiftedEvent: NoteEvent = { ...event, start: event.start + startAt };
+    voices.push(schedulePianoVoice(audioContext, shiftedEvent, { pedalEvents: pedalEventsByChannel.get(event.channel) }));
+  }
+  return voices;
+}
+
+export type { AudioContextLike, AudioNodeLike, AudioParamLike, GainNodeLike, OscillatorNodeLike };
