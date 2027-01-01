@@ -29,12 +29,41 @@ export {
   loadTrackSoundMapper,
 } from './track-mapper.ts';
 export { scheduleSong } from './engine.ts';
+export {
+  pianoFamilyVoice,
+  INSTRUMENT_FAMILY_VOICES,
+  resolveInstrumentFamilyVoice,
+} from './instrument-family-voices.ts';
+export type {
+  InstrumentFamilyVoiceContext,
+  InstrumentFamilyVoiceHandler,
+} from './instrument-family-voices.ts';
+export {
+  schedulePianoSong,
+  schedulePianoVoice,
+  extractSustainPedalEvents,
+  resolveSustainReleaseTime,
+  getPianoRegisterProfile,
+  velocityToBrightness,
+  stretchedPartialFrequencyHz,
+} from './piano-acoustic-voice.ts';
+export type {
+  PedalEvent,
+  PianoRegisterProfile,
+  PianoVoiceOscillator,
+  ScheduledPianoVoice,
+  SchedulePianoVoiceOptions,
+  SchedulePianoSongOptions,
+  HammerTransient,
+} from './piano-acoustic-voice.ts';
 export type {
   AudioContextLike,
   AudioNodeLike,
   AudioParamLike,
   OscillatorNodeLike,
   GainNodeLike,
+  AudioBufferLike,
+  AudioBufferSourceNodeLike,
   BiquadFilterNodeLike,
   ScheduledVoice,
 } from './engine.ts';
