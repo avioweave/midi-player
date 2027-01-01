@@ -14,16 +14,24 @@
  */
 import type { NoteEvent, ParsedSong, ProgramProfile, TrackSoundMap } from './types.ts';
 import { resolvePlaybackAssignment } from './sample-bank.ts';
+import { resolveInstrumentFamilyVoice, type InstrumentFamilyVoiceContext } from './instrument-family-voices.ts';
+import type { ScheduledPianoVoice } from './piano-acoustic-voice.ts';
 
 /** The minimal subset of the Web Audio API this engine needs. Real
  * `AudioContext`/`OfflineAudioContext` satisfy this; tests can supply a
  * lightweight mock (see `test-support/audio-context-mock.ts`) without
- * pulling in a full browser audio stack. */
+ * pulling in a full browser audio stack. The buffer/noise/filter members
+ * (added for the additive piano voice's hammer-strike transient) are the
+ * same shape as the real `AudioContext`/`OfflineAudioContext` methods --
+ * no shimming needed against a real Web Audio implementation. */
 export interface AudioContextLike {
   readonly currentTime: number;
   readonly destination: AudioNodeLike;
+  readonly sampleRate: number;
   createGain(): GainNodeLike;
   createOscillator(): OscillatorNodeLike;
+  createBuffer(numberOfChannels: number, length: number, sampleRate: number): AudioBufferLike;
+  createBufferSource(): AudioBufferSourceNodeLike;
   createBiquadFilter(): BiquadFilterNodeLike;
 }
 
@@ -50,9 +58,25 @@ export interface OscillatorNodeLike extends AudioNodeLike {
   onended: (() => void) | null;
 }
 
-/** A 3-band EQ filter node (low-shelf / mid-peaking / high-shelf). Real
- * `BiquadFilterNode` satisfies this; see `test-support/audio-context-mock.ts`
- * for the test double. */
+/** Minimal `AudioBuffer`-shaped interface: enough to fill a noise buffer
+ * for the hammer-strike transient (`getChannelData` mutated in place). */
+export interface AudioBufferLike {
+  readonly numberOfChannels: number;
+  readonly length: number;
+  readonly sampleRate: number;
+  getChannelData(channel: number): Float32Array;
+}
+
+export interface AudioBufferSourceNodeLike extends AudioNodeLike {
+  buffer: AudioBufferLike | null;
+  start(when?: number): void;
+  stop(when?: number): void;
+}
+
+/** A 3-band EQ filter node (low-shelf / mid-peaking / high-shelf), also
+ * reused by the Piano family's hammer-strike transient as a plain
+ * highpass filter. Real `BiquadFilterNode` satisfies this; see
+ * `test-support/audio-context-mock.ts` for the test double. */
 export interface BiquadFilterNodeLike extends AudioNodeLike {
   type: string;
   frequency: AudioParamLike;
@@ -61,13 +85,18 @@ export interface BiquadFilterNodeLike extends AudioNodeLike {
 }
 
 /** One scheduled voice: the resolved assignment plus the actual audio
- * node created for it (so a caller/test can inspect what happened). */
+ * node created for it (so a caller/test can inspect what happened).
+ * `pianoVoice` is populated instead of `source` when this note was routed
+ * through a registered instrument-family voice handler (see
+ * `instrument-family-voices.ts`) -- e.g. the Piano family's multiple
+ * inharmonic partials, not one plain oscillator. */
 export interface ScheduledVoice {
   event: NoteEvent;
   startTime: number;
   stopTime: number;
   assignment: ReturnType<typeof resolvePlaybackAssignment>;
   source: OscillatorNodeLike | null;
+  pianoVoice?: ScheduledPianoVoice;
 }
 
 const MIN_ATTACK_SECONDS = 0.005;
@@ -91,6 +120,13 @@ export function scheduleSong(
   const startAt = options.startAt ?? audioContext.currentTime;
   const voices: ScheduledVoice[] = [];
 
+  // Shared across every note in this call: the per-family cache (see
+  // `instrument-family-voices.ts` -- e.g. the Piano family memoizes each
+  // channel's CC64 pedal timeline here) and the context every handler
+  // needs (the whole song, for pulling its own controller data).
+  const familyContext: InstrumentFamilyVoiceContext = { song, trackSoundMap, profile, startAt };
+  const familyCache = new Map<string, unknown>();
+
   for (const event of song.events) {
     const assignment = resolvePlaybackAssignment(event, trackSoundMap, profile);
     const when = startAt + event.start;
@@ -98,6 +134,13 @@ export function scheduleSong(
 
     if (assignment.mode === 'silent') {
       voices.push({ event, startTime: when, stopTime: stopAt, assignment, source: null });
+      continue;
+    }
+
+    const familyVoice = resolveInstrumentFamilyVoice(event, trackSoundMap, profile);
+    if (familyVoice) {
+      const shiftedEvent: NoteEvent = { ...event, start: event.start + startAt };
+      voices.push(familyVoice.schedule(audioContext, event, shiftedEvent, assignment, familyContext, familyCache));
       continue;
     }
 

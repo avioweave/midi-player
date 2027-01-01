@@ -20,7 +20,15 @@
  * (sostenuto/soft-pedal wiring, full 88-key register table, measured
  * per-note inharmonicity, two-stage soundboard decay).
  */
-import type { AudioContextLike, AudioNodeLike, AudioParamLike, GainNodeLike, OscillatorNodeLike } from './engine.ts';
+import type {
+  AudioBufferSourceNodeLike,
+  AudioContextLike,
+  AudioNodeLike,
+  AudioParamLike,
+  BiquadFilterNodeLike,
+  GainNodeLike,
+  OscillatorNodeLike,
+} from './engine.ts';
 import { midiNoteToFrequencyHz } from './pitch.ts';
 import type { InfoEvent, NoteEvent, ParsedSong } from './types.ts';
 
@@ -204,6 +212,91 @@ export interface ScheduledPianoVoice {
   stopTime: number;
   oscillators: PianoVoiceOscillator[];
   noteGain: GainNodeLike;
+  /** The hammer-strike transient's own source/filter/gain nodes, or null
+   * if the audio context doesn't support buffer sources (defensive --
+   * every real/mock `AudioContextLike` used by this package does). */
+  hammerTransient: HammerTransient | null;
+}
+
+/** A short, bright noise burst at note-on modeling the hammer-felt
+ * striking the string -- real piano attacks are a percussive click, not a
+ * pure tone fading in (docs/piano-acoustics-research.md section 3: a
+ * harder/shorter hammer contact excites more high-frequency energy).
+ * Implemented as filtered white noise (not a sample) through a highpass
+ * filter whose cutoff and level both rise with hammer velocity. */
+export interface HammerTransient {
+  noiseSource: AudioBufferSourceNodeLike;
+  filter: BiquadFilterNodeLike;
+  gain: GainNodeLike;
+  /** Seconds: how long the noise burst itself lasts (short -- a click,
+   * not a sustained hiss). */
+  durationSeconds: number;
+  /** Highpass cutoff actually used, Hz (brighter for harder strikes and
+   * for the treble register, matching the bell-like high-partial energy
+   * of real hammer strikes -- see research doc section 3/4.2). */
+  cutoffHz: number;
+}
+
+const HAMMER_TRANSIENT_DURATION_SECONDS = 0.02;
+/** Base highpass cutoff for a soft strike; velocity pushes this higher. */
+const HAMMER_CUTOFF_BASE_HZ = 1800;
+const HAMMER_CUTOFF_VELOCITY_RANGE_HZ = 4500;
+
+/**
+ * Builds and schedules the hammer-strike noise transient for one note:
+ * a short white-noise burst, highpass-filtered (cutoff rises with
+ * velocity/brightness so harder strikes sound brighter, not just louder),
+ * with its own fast-decaying gain envelope, mixed into `destination`
+ * alongside the note's harmonic partials. Returns null only if the
+ * context can't build buffer sources (never true for a real or mock
+ * `AudioContextLike` in this package, but kept defensive).
+ */
+function scheduleHammerTransient(
+  audioContext: AudioContextLike,
+  destination: AudioNodeLike,
+  startTime: number,
+  velocity: number,
+  brightness: number
+): HammerTransient | null {
+  if (typeof audioContext.createBufferSource !== 'function' || typeof audioContext.createBuffer !== 'function') {
+    return null;
+  }
+
+  const sampleRate = audioContext.sampleRate || 44100;
+  const length = Math.max(1, Math.round(HAMMER_TRANSIENT_DURATION_SECONDS * sampleRate));
+  const buffer = audioContext.createBuffer(1, length, sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i += 1) {
+    data[i] = Math.random() * 2 - 1;
+  }
+
+  const noiseSource = audioContext.createBufferSource();
+  noiseSource.buffer = buffer;
+
+  const filter = audioContext.createBiquadFilter();
+  filter.type = 'highpass';
+  const cutoffHz = HAMMER_CUTOFF_BASE_HZ + brightness * HAMMER_CUTOFF_VELOCITY_RANGE_HZ;
+  filter.frequency.setValueAtTime(cutoffHz, startTime);
+  filter.Q.setValueAtTime(0.7, startTime);
+
+  const gain = audioContext.createGain();
+  // Harder strikes get a louder, not just brighter, transient click --
+  // scaled by velocity directly (0.08..1, same clamp shape as the note's
+  // overall velocityGain) so pp strikes barely click and ff strikes snap.
+  const velocityGain = Math.max(0.08, Math.min(1, velocity / 110));
+  const peakGain = 0.06 + 0.16 * velocityGain;
+  gain.gain.setValueAtTime(0.0001, startTime);
+  gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.002);
+  gain.gain.exponentialRampToValueAtTime(0.0001, startTime + HAMMER_TRANSIENT_DURATION_SECONDS);
+
+  noiseSource.connect(filter);
+  filter.connect(gain);
+  gain.connect(destination);
+
+  noiseSource.start(startTime);
+  noiseSource.stop(startTime + HAMMER_TRANSIENT_DURATION_SECONDS + 0.01);
+
+  return { noiseSource, filter, gain, durationSeconds: HAMMER_TRANSIENT_DURATION_SECONDS, cutoffHz };
 }
 
 export interface SchedulePianoVoiceOptions {
@@ -244,13 +337,25 @@ export function schedulePianoVoice(
 
   const oscillators: PianoVoiceOscillator[] = [];
 
+  // Normalize by this register's total partial-gain weight so a single
+  // note's summed partials peak near 1.0 (before the overall velocityGain
+  // envelope), not at the raw sum of `partials[].gain` -- which for the
+  // bass profile (1 + 0.85 + 0.55 + 0.3 = 2.7) clipped hard on its own,
+  // independent of polyphony, the first time this was actually rendered
+  // to real audio (see the render script's own normalization comment for
+  // the measured clipping this caused before this fix). Also makes
+  // loudness consistent across registers that happen to define different
+  // partial counts (2 for treble, 4 for bass) -- that was never meant to
+  // be a loudness knob.
+  const partialGainSum = registerProfile.partials.reduce((sum, partial) => sum + partial.gain, 0);
+
   for (const partial of registerProfile.partials) {
     // Harder strikes (higher brightness) boost upper partials relative to
     // the fundamental -- the velocity-is-a-timbre-control behavior cited in
     // docs/piano-acoustics-research.md section 3, not just a volume knob.
     const isFundamental = partial.ratio === 1;
     const brightnessWeight = isFundamental ? 1 : 0.4 + 0.6 * brightness;
-    const partialGain = partial.gain * brightnessWeight;
+    const partialGain = (partial.gain * brightnessWeight) / partialGainSum;
     const partialFrequencyHz = stretchedPartialFrequencyHz(fundamentalHz, partial.ratio, registerProfile.inharmonicityCoefficient);
 
     const unisonCount = isFundamental ? registerProfile.unisonStrings : 1;
@@ -284,7 +389,9 @@ export function schedulePianoVoice(
   noteGain.gain.setValueAtTime(velocityGain, Math.max(startTime + MIN_ATTACK_SECONDS, releaseStartTime));
   noteGain.gain.exponentialRampToValueAtTime(0.0001, stopTime);
 
-  return { event, registerProfile, startTime, noteOffTime, releaseStartTime, stopTime, oscillators, noteGain };
+  const hammerTransient = scheduleHammerTransient(audioContext, audioContext.destination, startTime, event.velocity, brightness);
+
+  return { event, registerProfile, startTime, noteOffTime, releaseStartTime, stopTime, oscillators, noteGain, hammerTransient };
 }
 
 export interface SchedulePianoSongOptions {
@@ -323,4 +430,12 @@ export function schedulePianoSong(
   return voices;
 }
 
-export type { AudioContextLike, AudioNodeLike, AudioParamLike, GainNodeLike, OscillatorNodeLike };
+export type {
+  AudioBufferSourceNodeLike,
+  AudioContextLike,
+  AudioNodeLike,
+  AudioParamLike,
+  BiquadFilterNodeLike,
+  GainNodeLike,
+  OscillatorNodeLike,
+};

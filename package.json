@@ -15,11 +15,15 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build:demo": "esbuild docs-src/main.ts --bundle --outfile=docs/bundle.js --format=iife --target=es2020 --sourcemap"
+    "build:demo": "esbuild docs-src/main.ts --bundle --outfile=docs/bundle.js --format=iife --target=es2020 --sourcemap",
+    "build:render-wav": "esbuild scripts/render-to-wav.ts --bundle --outfile=scripts/render-to-wav.mjs --format=esm --platform=node --target=node20 --external:node-web-audio-api",
+    "render:wav": "npm run build:render-wav --silent && node scripts/render-to-wav.mjs"
   },
   "devDependencies": {
     "@avioweave/midi-forge": "github:avioweave/midi-forge#main",
     "esbuild": "^0.28.2",
+    "marked": "^18.4.5",
+    "node-web-audio-api": "^2.3.0",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"
   },

@@ -55,12 +55,15 @@ function createNode(): AudioNodeLike {
 function createRecordingAudioContext() {
   const noteGainLogs: RecordedGainCall[][] = [];
   const oscillatorStops: number[] = [];
+  const bufferSourcesCreated: { start: number | null; stop: number | null }[] = [];
 
-  const context: AudioContextLike & { noteGainLogs: RecordedGainCall[][]; oscillatorStops: number[] } = {
+  const context: AudioContextLike & { noteGainLogs: RecordedGainCall[][]; oscillatorStops: number[]; bufferSourcesCreated: typeof bufferSourcesCreated } = {
     currentTime: 0,
+    sampleRate: 44100,
     destination: createNode(),
     noteGainLogs,
     oscillatorStops,
+    bufferSourcesCreated,
     createGain(): GainNodeLike {
       const log: RecordedGainCall[] = [];
       noteGainLogs.push(log);
@@ -76,6 +79,40 @@ function createRecordingAudioContext() {
         stop(when = 0) {
           oscillatorStops.push(when);
         },
+      };
+    },
+    createBuffer(numberOfChannels, length, sampleRate) {
+      const channels: Float32Array[] = Array.from({ length: numberOfChannels }, () => new Float32Array(length));
+      return {
+        numberOfChannels,
+        length,
+        sampleRate,
+        getChannelData(channel: number) {
+          return channels[channel]!;
+        },
+      };
+    },
+    createBufferSource() {
+      const record = { start: null as number | null, stop: null as number | null };
+      bufferSourcesCreated.push(record);
+      return {
+        ...createNode(),
+        buffer: null,
+        start(when = 0) {
+          record.start = when;
+        },
+        stop(when = 0) {
+          record.stop = when;
+        },
+      };
+    },
+    createBiquadFilter() {
+      return {
+        ...createNode(),
+        type: 'highpass',
+        frequency: createRecordingAudioParam(350, []),
+        Q: createRecordingAudioParam(1, []),
+        gain: createRecordingAudioParam(0, []),
       };
     },
   };
@@ -289,5 +326,51 @@ describe('schedulePianoSong (opt-in, additive alongside scheduleSong)', () => {
 
     expect(channel0Voice.releaseStartTime).toBe(4); // pedal-held channel rings past note-off
     expect(channel1Voice.releaseStartTime).toBe(1); // unpedaled channel releases at note-off
+  });
+});
+
+describe('hammer-strike transient: a short bright noise click at note-on, not a pure-tone fade-in', () => {
+  it('schedules a real noise-buffer source (not just the harmonic oscillators) for every note', () => {
+    const audioContext = createRecordingAudioContext();
+    const voice = schedulePianoVoice(audioContext, makeNoteEvent({ velocity: 100 }), { pedalEvents: [] });
+
+    expect(voice.hammerTransient).not.toBeNull();
+    expect(audioContext.bufferSourcesCreated).toHaveLength(1);
+    expect(audioContext.bufferSourcesCreated[0]!.start).toBe(voice.startTime);
+  });
+
+  it('the noise buffer actually contains noise (not silence / not a flat DC value)', () => {
+    const audioContext = createRecordingAudioContext();
+    let capturedBuffer: Float32Array | null = null;
+    const originalCreateBuffer = audioContext.createBuffer.bind(audioContext);
+    audioContext.createBuffer = (channels, length, sampleRate) => {
+      const buffer = originalCreateBuffer(channels, length, sampleRate);
+      capturedBuffer = buffer.getChannelData(0);
+      return buffer;
+    };
+
+    schedulePianoVoice(audioContext, makeNoteEvent(), { pedalEvents: [] });
+
+    expect(capturedBuffer).not.toBeNull();
+    const samples = capturedBuffer as unknown as Float32Array;
+    expect(samples.length).toBeGreaterThan(0);
+    const distinctValues = new Set(Array.from(samples)).size;
+    expect(distinctValues).toBeGreaterThan(samples.length / 2); // genuinely random, not a constant
+    expect(Math.max(...Array.from(samples))).toBeLessThanOrEqual(1);
+    expect(Math.min(...Array.from(samples))).toBeGreaterThanOrEqual(-1);
+  });
+
+  it('a harder hammer strike produces a brighter (higher highpass cutoff) transient than a soft one', () => {
+    const audioContext = createRecordingAudioContext();
+    const soft = schedulePianoVoice(audioContext, makeNoteEvent({ velocity: 25 }), { pedalEvents: [] });
+    const hard = schedulePianoVoice(audioContext, makeNoteEvent({ velocity: 120 }), { pedalEvents: [] });
+
+    expect(hard.hammerTransient!.cutoffHz).toBeGreaterThan(soft.hammerTransient!.cutoffHz);
+  });
+
+  it('the transient is short (a click), not a sustained hiss', () => {
+    const audioContext = createRecordingAudioContext();
+    const voice = schedulePianoVoice(audioContext, makeNoteEvent(), { pedalEvents: [] });
+    expect(voice.hammerTransient!.durationSeconds).toBeLessThan(0.1);
   });
 });

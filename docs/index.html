@@ -15,6 +15,7 @@
   p.sub { color: #a7a7b3; }
   section { margin: 1.2rem 0; padding: 1rem; border: 1px solid #2a2d36; border-radius: 10px; background: #15171d; }
   h2 { font-size: 1.05rem; margin-top: 0; }
+  h3 { font-size: 0.95rem; }
   .row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; align-items: center; }
   button { cursor: pointer; border: none; border-radius: 8px; padding: 0.6rem 0.9rem; font-size: 0.92rem; font-weight: 600; background: #2a2d36; color: #e8e8ec; }
   button:hover { filter: brightness(1.2); }
@@ -23,6 +24,9 @@
   button.danger { background: #b71c1c; color: white; }
   button.oscillator { background: #6a5acd; color: white; }
   button.forge { background: #1565c0; color: white; }
+  button.piano-before { background: #555b66; color: white; }
+  button.piano-after { background: #2e7d32; color: white; }
+  button.piano-compare { background: #9c5a00; color: white; }
 
   /* --- Transport --- */
   #now-playing-title { font-weight: 600; font-size: 1rem; margin-bottom: 0.4rem; }
@@ -56,6 +60,19 @@
   details.dev-tools { border: 1px dashed #3a3d46; border-radius: 10px; padding: 0.4rem 1rem; background: #111319; }
   details.dev-tools summary { cursor: pointer; font-weight: 600; padding: 0.6rem 0; color: #a7a7b3; }
   details.dev-tools[open] summary { color: #e8e8ec; }
+
+  .family-tag { display: inline-block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; background: #23262f; color: #9aa0ad; padding: 0.15rem 0.5rem; border-radius: 999px; margin-left: 0.5rem; vertical-align: middle; }
+  .chart-wrap { overflow-x: auto; margin: 0.5rem 0; }
+  .chart-wrap svg { max-width: 100%; height: auto; }
+  #research-panel { font-size: 0.92rem; line-height: 1.55; }
+  #research-panel h1 { font-size: 1.15rem; }
+  #research-panel h2 { font-size: 1.02rem; background: none; border: none; padding: 0; margin-top: 1.2rem; }
+  #research-panel h3 { color: #dcdce2; }
+  #research-panel pre { background: #000; padding: 0.6rem; border-radius: 6px; overflow-x: auto; }
+  #research-panel code { background: #000; padding: 0.1rem 0.3rem; border-radius: 4px; }
+  #research-panel blockquote { border-left: 3px solid #444; margin: 0.5rem 0; padding-left: 0.8rem; color: #b8b8c2; }
+  #research-panel table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+  #research-panel th, #research-panel td { border: 1px solid #2a2d36; padding: 0.4rem; text-align: left; }
 </style>
 </head>
 <body>
@@ -63,8 +80,11 @@
   <p class="sub">
     A player for this package's real Web Audio engine — <code>createPlayer()</code> in
     <code>src/player.ts</code> — with real play/pause/stop, seek, a draggable progress scrubber, a
-    live 3-band equalizer, and per-track volume. This package is pure-oscillator: every GM program
-    and every drum note plays through a synthesized oscillator voice, no sample bank. Open your own
+    live 3-band equalizer, and per-track volume. GM programs 0-7 (the <strong>Piano family</strong>)
+    now play through a real additive, inharmonic, pedal-aware synthesis model instead of a flat
+    oscillator — see section 3 below. Every other GM family still plays through the oscillator
+    fallback until it gets its own model (the same <code>instrument-family-voices.ts</code> registry
+    pattern the Piano family uses is designed to grow to cover them). Open your own
     <code>.mid</code> file, or generate one from
     <a href="https://github.com/avioweave/midi-forge">@avioweave/midi-forge</a> in the developer
     tools section below.
@@ -115,6 +135,57 @@
   <section>
     <h2>Now playing — tracks</h2>
     <div id="track-list"><p class="legend">Open a MIDI file or generate a test song to see its tracks here.</p></div>
+  </section>
+
+  <section>
+    <h2>3. Piano family (GM 0-7)<span class="family-tag">instrument family 1 of 16</span></h2>
+    <p class="legend">
+      Additive/inharmonic/pedal-aware synthesis, wired into the real <code>scheduleSong()</code> path
+      (<code>src/instrument-family-voices.ts</code> registers it for GM programs 0-7 only — every other
+      family below is a placeholder for later work, same registry pattern). Grounded in
+      <code>docs/piano-acoustics-research.md</code>, rendered in full below. These clips play directly
+      via <code>scheduleSong()</code> against a plain <code>AudioContext</code> (not routed through the
+      player transport above).
+    </p>
+
+    <h3>Isolated effects (short clips)</h3>
+    <div class="row">
+      <button class="piano-before" id="btn-piano-pedal-up">Sustain pedal UP (damps at note-off)</button>
+      <button class="piano-after" id="btn-piano-pedal-down">Sustain pedal DOWN (rings past note-off)</button>
+    </div>
+    <div class="row">
+      <button class="piano-before" id="btn-piano-velocity-soft">Soft strike (velocity 25)</button>
+      <button class="piano-after" id="btn-piano-velocity-hard">Hard strike (velocity 125, brighter)</button>
+    </div>
+    <div class="row">
+      <button class="piano-before" id="btn-piano-register-bass">Bass register (note 33)</button>
+      <button class="piano-after" id="btn-piano-register-treble">Treble register (note 96)</button>
+    </div>
+
+    <h3>Full real pieces (Forgotten Staves, public-domain transcriptions)</h3>
+    <p class="legend">"OLD" forces the pre-this-change flat-oscillator sound on the same real MIDI file via an explicit TrackSoundMap override; "NEW" is the default additive piano voice. Same notes, same timing, different synthesis.</p>
+    <div class="row">
+      <button class="piano-compare" id="btn-piano-song-old">Evening Star March — OLD (flat oscillator)</button>
+      <button class="piano-after" id="btn-piano-song-new">Evening Star March — NEW (piano timbre)</button>
+    </div>
+    <div class="row">
+      <button class="piano-compare" id="btn-polka-song-old">El Dorado Polka — OLD (flat oscillator)</button>
+      <button class="piano-after" id="btn-polka-song-new">El Dorado Polka — NEW (piano timbre)</button>
+    </div>
+
+    <h3>Inharmonicity: stretched partials vs. ideal harmonic series</h3>
+    <p class="legend">Computed live from <code>stretchedPartialFrequencyHz()</code> and each register's real <code>inharmonicityCoefficient</code> (B) — not a mockup.</p>
+    <div class="chart-wrap" id="chart-inharmonicity"></div>
+
+    <h3>Velocity-driven brightness / harmonic rolloff</h3>
+    <p class="legend">Computed live from <code>velocityToBrightness()</code> and the same upper-partial weighting formula <code>schedulePianoVoice()</code> actually applies.</p>
+    <div class="chart-wrap" id="chart-velocity"></div>
+  </section>
+
+  <section>
+    <h2>4. Piano-acoustics research</h2>
+    <p class="legend">The full content of <code>docs/piano-acoustics-research.md</code> — the physics and citations behind section 3 above — rendered here, not linked out.</p>
+    <div id="research-panel">Loading…</div>
   </section>
 
   <section>

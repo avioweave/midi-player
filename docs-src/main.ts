@@ -26,6 +26,9 @@ import {
 } from '../src/index.ts';
 import { generateSong } from '@avioweave/midi-forge/src/generator.ts';
 import { songToMidiBytes } from '@avioweave/midi-forge/src/midi-export.ts';
+import { initPianoFamilyDemo } from './families/piano.ts';
+import { initPianoFamilyCharts } from './families/piano-charts.ts';
+import { initResearchPanel } from './research-panel.ts';
 
 let audioContext: AudioContext | null = null;
 let player: PlayerController | null = null;
@@ -414,6 +417,11 @@ function init(): void {
   ejectSong();
   wireTransport();
   wireDevTools();
+
+  initPianoFamilyDemo();
+  initPianoFamilyCharts();
+  void initResearchPanel('research-panel', './piano-acoustics-research.md');
+
   (window as any).__midiPlayerDemoReady = true;
   log('All controls wired.');
 }
