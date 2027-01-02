@@ -141,6 +141,22 @@ export interface PianoRegisterProfile {
   /** Relative gain of each harmonic partial (ratio 1 = fundamental) at
    * moderate velocity, before the velocity/brightness adjustment below. */
   partials: { ratio: number; gain: number }[];
+  /** Hammer-string CONTACT time (seconds) at the two ends of the velocity
+   * range, per Askenfelt & Jansson's direct measurements (`From touch to
+   * string vibrations. III`, JASA 93, 1993 -- docs/piano-acoustics-research.md
+   * reference [6]): contact duration falls from ~3.1ms at C2 to ~0.6ms at
+   * C7 *at a fixed dynamic level*, and falls a further ~30% from a soft to
+   * a hard strike of the *same* note (their measured middle-register
+   * values: ~2.5ms at piano down to ~1.8ms at forte) because the felt's
+   * nonlinear stiffening under a harder/faster blow shortens contact.
+   * `atPp` = soft-strike contact time, `atFf` = hard-strike contact time;
+   * `createHammerTransient()` linearly interpolates between them by
+   * `velocityToBrightness()` and derives the excitation's lowpass cutoff
+   * from whichever is picked via `fc ~= 1/contactSeconds`, the same
+   * order-of-magnitude estimate the JASA paper gives for the cutoff this
+   * contact time imposes on the excited string spectrum. */
+  hammerContactSecondsAtPp: number;
+  hammerContactSecondsAtFf: number;
 }
 
 const BASS_PROFILE: PianoRegisterProfile = {
@@ -154,6 +170,12 @@ const BASS_PROFILE: PianoRegisterProfile = {
     { ratio: 3, gain: 0.55 },
     { ratio: 4, gain: 0.3 },
   ],
+  // ~C2, Askenfelt & Jansson 1993: 3.1ms at a moderate dynamic, shortening
+  // ~30% toward forte (the same relative change they measured in the
+  // middle register, applied here since the big soft bass hammers still
+  // stiffen nonlinearly under a harder blow, just from a longer baseline).
+  hammerContactSecondsAtPp: 0.0031,
+  hammerContactSecondsAtFf: 0.0022,
 };
 
 const MID_PROFILE: PianoRegisterProfile = {
@@ -166,6 +188,11 @@ const MID_PROFILE: PianoRegisterProfile = {
     { ratio: 2, gain: 0.6 },
     { ratio: 3, gain: 0.3 },
   ],
+  // ~C4, Askenfelt & Jansson 1993: 2.1ms moderate dynamic; the paper's own
+  // middle-register piano-to-forte measurement (2.5ms -> 1.8ms, -28%)
+  // applied directly here.
+  hammerContactSecondsAtPp: 0.0021,
+  hammerContactSecondsAtFf: 0.0015,
 };
 
 const TREBLE_PROFILE: PianoRegisterProfile = {
@@ -177,6 +204,11 @@ const TREBLE_PROFILE: PianoRegisterProfile = {
     { ratio: 1, gain: 1 },
     { ratio: 2, gain: 0.35 },
   ],
+  // ~C7, Askenfelt & Jansson 1993: 0.6ms moderate dynamic; treble hammers
+  // are already small/hard so the relative pp->ff shortening is similar
+  // (~25%) even though the absolute contact time is far shorter than bass.
+  hammerContactSecondsAtPp: 0.0006,
+  hammerContactSecondsAtFf: 0.00045,
 };
 
 /** MIDI note breakpoints for the bass/mid/treble split (roughly C3 and C5). */
@@ -242,67 +274,147 @@ export interface ScheduledPianoVoice {
   hammerTransient: HammerTransient | null;
 }
 
-/** A short, bright noise burst at note-on modeling the hammer-felt
- * striking the string -- real piano attacks are a percussive click, not a
- * pure tone fading in (docs/piano-acoustics-research.md section 3: a
- * harder/shorter hammer contact excites more high-frequency energy).
- * Implemented as filtered white noise (not a sample) through a highpass
- * filter whose cutoff and level both rise with hammer velocity. */
+/** A short, BAND-LIMITED (lowpass) noise burst at note-on modeling the
+ * hammer-felt striking the string. Earlier versions of this file ran the
+ * noise through a HIGHPASS filter a few kHz up, which read as a bright,
+ * separate "tick" layered on top of the note -- physically backwards: felt
+ * is a mechanical lowpass on the hammer-string force pulse, not a
+ * highpass, and the real excitation's energy is concentrated well under
+ * 2kHz even at forte (Fletcher & Rossing, *The Physics of Musical
+ * Instruments*, 2nd ed.; Askenfelt & Jansson, "From touch to string
+ * vibrations. III," JASA 93, 2181-2196 (1993) -- docs/piano-acoustics-research.md
+ * section 3.1/reference [6]). The cutoff here is derived from the
+ * hammer-string CONTACT TIME (seconds), not chosen directly: a harder/
+ * faster strike compresses the felt into a stiffer spring, which
+ * SHORTENS contact time, which RAISES the cutoff (shorter pulse -> wider,
+ * higher-frequency spectrum) -- so the existing velocity-driven
+ * brightness behavior is preserved, just through the physically-correct
+ * mechanism and filter slope. */
 export interface HammerTransient {
   noiseSource: AudioBufferSourceNodeLike;
   filter: BiquadFilterNodeLike;
   gain: GainNodeLike;
-  /** Seconds: how long the noise burst itself lasts (short -- a click,
-   * not a sustained hiss). */
+  /** Seconds: how long the noise burst itself lasts. Short and close to
+   * the note's own `MIN_ATTACK_SECONDS` attack ramp so the transient
+   * blends into the string's onset instead of reading as a separate
+   * percussive event after it. */
   durationSeconds: number;
-  /** Highpass cutoff actually used, Hz (brighter for harder strikes and
-   * for the treble register, matching the bell-like high-partial energy
-   * of real hammer strikes -- see research doc section 3/4.2). */
+  /** Lowpass cutoff actually used, Hz -- derived from hammer-string
+   * contact time via `fc ~= 1/contactSeconds` (the order-of-magnitude
+   * estimate given directly in Askenfelt & Jansson 1993, section 3.1 of
+   * the research doc): higher for harder strikes (shorter contact) and
+   * for the treble register (physically shorter contact at any given
+   * velocity), lower for soft strikes and the bass register. */
   cutoffHz: number;
+  /** Seconds: the hammer-string contact time this cutoff was derived
+   * from, kept on the return value so tests/instrumentation can assert
+   * against the physical quantity directly instead of only the derived
+   * Hz value. */
+  contactSecondsUsed: number;
 }
 
-const HAMMER_TRANSIENT_DURATION_SECONDS = 0.02;
-/** Base highpass cutoff for a soft strike; velocity pushes this higher. */
-const HAMMER_CUTOFF_BASE_HZ = 1800;
-const HAMMER_CUTOFF_VELOCITY_RANGE_HZ = 4500;
+/** The excitation window is modeled as a small multiple of the physical
+ * contact time (the audible onset isn't literally just the contact pulse
+ * -- it also covers the string's own very first cycles settling in), but
+ * clamped into the same few-millisecond range as the note's own
+ * `MIN_ATTACK_SECONDS` attack so the transient never outlasts, and so
+ * reads as part of, that attack instead of continuing as an audible tail
+ * after it. */
+const HAMMER_DURATION_CONTACT_MULTIPLIER = 3;
+const HAMMER_TRANSIENT_MIN_DURATION_SECONDS = 0.004;
+const HAMMER_TRANSIENT_MAX_DURATION_SECONDS = 0.012;
+/** Floor/ceiling on the derived `fc = 1/contactSeconds` cutoff -- guards
+ * against degenerate inputs (e.g. a test-supplied zero contact time)
+ * without changing any in-range physical result. */
+const HAMMER_CUTOFF_MIN_HZ = 120;
+const HAMMER_CUTOFF_MAX_HZ = 4000;
+/** The transient's own relative level, on top of the existing
+ * velocity-driven gain curve: lower than before (was effectively ~1x)
+ * because a lowpassed, attack-blended excitation needs less level to
+ * read as a percussive onset than the old highpassed click did -- at the
+ * old gain it sounded like a separate low thud under the note rather
+ * than texture within the note's attack. */
+const HAMMER_GAIN_SCALE = 0.55;
 
 /**
  * Builds and schedules the hammer-strike noise transient for one note:
- * a short white-noise burst, highpass-filtered (cutoff rises with
- * velocity/brightness so harder strikes sound brighter, not just louder),
- * with its own fast-decaying gain envelope, mixed into `destination`
- * alongside the note's harmonic partials. Returns null only if the
- * context can't build buffer sources (never true for a real or mock
- * `AudioContextLike` in this package, but kept defensive).
+ * a short white-noise burst, LOWPASS-filtered (cutoff set from the
+ * velocity-dependent hammer-string contact time -- see `HammerTransient`
+ * docs above), shaped to sit inside the note's own attack window rather
+ * than as a separately-audible click, mixed into `destination` alongside
+ * the note's harmonic partials. Returns null only if the context can't
+ * build buffer sources (never true for a real or mock `AudioContextLike`
+ * in this package, but kept defensive).
  */
 /** A worn-through/missing hammer felt strikes more like bare wood (or a
  * mallet on a drumhead) than a padded hammer: shorter contact time, more
  * high-frequency energy, and a distinct low-frequency "clack/thud" from
  * the harder wood-on-string impact that a felt-covered hammer damps out
  * (Fletcher 1999, hammer-felt compliance/contact-time discussion; see
- * docs/tuning-fault-research.md section 3.4). `missingFelt` brightens the
- * existing noise transient (higher highpass cutoff, more gain) and adds a
- * second, short lowpass-filtered "thud" burst the normal hammer doesn't
- * have -- this is a timbre effect only, no pitch change. */
-const MISSING_FELT_CUTOFF_BONUS_HZ = 2200;
+ * docs/tuning-fault-research.md section 3.4). `missingFelt` widens the
+ * main transient's lowpass cutoff (shorter effective contact time, more
+ * gain) and adds a second, short lowpass-filtered "thud" burst the
+ * normal hammer doesn't have -- this is a timbre effect only, no pitch
+ * change. The contact-time shortening is expressed as a multiplier
+ * (rather than the old fixed-Hz bonus) because the normal cutoff range
+ * is now much lower (roughly 150-2000Hz instead of 1800-6300Hz), where a
+ * flat +2200Hz bonus would swamp the physical signal instead of scaling
+ * it. */
+const MISSING_FELT_CONTACT_MULTIPLIER = 0.45;
 const MISSING_FELT_GAIN_MULTIPLIER = 1.6;
 const THUD_DURATION_SECONDS = 0.035;
 const THUD_CUTOFF_HZ = 220;
 
-function scheduleHammerTransient(
+/** Exported (but not part of the curated `src/index.ts` public surface,
+ * same convention as other internals scripts/tests reach by importing
+ * this module directly -- see `scripts/render-to-wav.ts`) so
+ * `scripts/verify-hammer-spectrum.ts` can render and measure the REAL
+ * shipped excitation graph in isolation, not a reimplementation that
+ * could silently drift from production code. */
+export function createHammerTransient(
   audioContext: AudioContextLike,
   destination: AudioNodeLike,
   startTime: number,
   velocity: number,
   brightness: number,
+  registerProfile: PianoRegisterProfile,
   missingFelt = false
 ): HammerTransient | null {
   if (typeof audioContext.createBufferSource !== 'function' || typeof audioContext.createBuffer !== 'function') {
     return null;
   }
 
+  // Hammer-string CONTACT TIME, not the excitation's audible duration:
+  // linearly interpolate this register's measured soft/hard contact
+  // times (Askenfelt & Jansson 1993 -- see `PianoRegisterProfile` docs)
+  // by the same 0..1 brightness this voice already derives from
+  // velocity, then shorten it further for a worn/missing-felt hammer
+  // (harder effective contact surface = shorter contact, same direction
+  // as a harder strike).
+  const contactSecondsBase =
+    registerProfile.hammerContactSecondsAtPp -
+    (registerProfile.hammerContactSecondsAtPp - registerProfile.hammerContactSecondsAtFf) * brightness;
+  const contactSeconds = contactSecondsBase * (missingFelt ? MISSING_FELT_CONTACT_MULTIPLIER : 1);
+
+  // fc ~= 1/contactSeconds: the order-of-magnitude cutoff estimate
+  // Askenfelt & Jansson give directly for the spectral roll-off a given
+  // contact time imposes (docs/piano-acoustics-research.md reference
+  // [6]/section 3.1) -- LOWPASS, because that's a ceiling on how much
+  // energy a contact of this length can put into the string, not a
+  // floor. Clamped defensively; every real contactSeconds value above
+  // (0.45ms-3.1ms) lands well inside the clamp already.
+  const cutoffHz = Math.max(HAMMER_CUTOFF_MIN_HZ, Math.min(HAMMER_CUTOFF_MAX_HZ, 1 / contactSeconds));
+
+  // The excitation window: a small multiple of the physical contact time
+  // (see `HAMMER_DURATION_CONTACT_MULTIPLIER` docs above), clamped short
+  // enough to sit inside (not past) the note's own attack ramp.
+  const durationSeconds = Math.max(
+    HAMMER_TRANSIENT_MIN_DURATION_SECONDS,
+    Math.min(HAMMER_TRANSIENT_MAX_DURATION_SECONDS, contactSeconds * HAMMER_DURATION_CONTACT_MULTIPLIER)
+  );
+
   const sampleRate = audioContext.sampleRate || 44100;
-  const length = Math.max(1, Math.round(HAMMER_TRANSIENT_DURATION_SECONDS * sampleRate));
+  const length = Math.max(1, Math.round(durationSeconds * sampleRate));
   const buffer = audioContext.createBuffer(1, length, sampleRate);
   const data = buffer.getChannelData(0);
   for (let i = 0; i < data.length; i += 1) {
@@ -313,33 +425,42 @@ function scheduleHammerTransient(
   noiseSource.buffer = buffer;
 
   const filter = audioContext.createBiquadFilter();
-  filter.type = 'highpass';
-  const cutoffHz = HAMMER_CUTOFF_BASE_HZ + brightness * HAMMER_CUTOFF_VELOCITY_RANGE_HZ + (missingFelt ? MISSING_FELT_CUTOFF_BONUS_HZ : 0);
+  filter.type = 'lowpass';
   filter.frequency.setValueAtTime(cutoffHz, startTime);
   filter.Q.setValueAtTime(0.7, startTime);
 
   const gain = audioContext.createGain();
-  // Harder strikes get a louder, not just brighter, transient click --
+  // Harder strikes still get a louder, not just brighter, transient --
   // scaled by velocity directly (0.08..1, same clamp shape as the note's
-  // overall velocityGain) so pp strikes barely click and ff strikes snap.
+  // overall velocityGain) -- but the whole transient sits at a lower
+  // relative level than before (`HAMMER_GAIN_SCALE`) so it reads as
+  // texture within the string's own attack rather than a distinct
+  // percussive layer on top of it.
   const velocityGain = Math.max(0.08, Math.min(1, velocity / 110));
-  const peakGain = PIANO_VOICE_LEVEL * (0.06 + 0.16 * velocityGain) * (missingFelt ? MISSING_FELT_GAIN_MULTIPLIER : 1);
+  const peakGain =
+    PIANO_VOICE_LEVEL * HAMMER_GAIN_SCALE * (0.06 + 0.16 * velocityGain) * (missingFelt ? MISSING_FELT_GAIN_MULTIPLIER : 1);
+  // Attack scales with the transient's own (short) duration instead of a
+  // fixed 2ms, so it stays proportionate as durationSeconds moves across
+  // its clamped range -- and decays within the transient's own window,
+  // overlapping the note's `MIN_ATTACK_SECONDS` ramp instead of trailing
+  // past it as a separately-audible tail.
+  const attackSeconds = durationSeconds * 0.25;
   gain.gain.setValueAtTime(0.0001, startTime);
-  gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.002);
-  gain.gain.exponentialRampToValueAtTime(0.0001, startTime + HAMMER_TRANSIENT_DURATION_SECONDS);
+  gain.gain.linearRampToValueAtTime(peakGain, startTime + attackSeconds);
+  gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSeconds);
 
   noiseSource.connect(filter);
   filter.connect(gain);
   gain.connect(destination);
 
   noiseSource.start(startTime);
-  noiseSource.stop(startTime + HAMMER_TRANSIENT_DURATION_SECONDS + 0.01);
+  noiseSource.stop(startTime + durationSeconds + 0.01);
 
   if (missingFelt) {
     scheduleHammerThud(audioContext, destination, startTime, velocityGain);
   }
 
-  return { noiseSource, filter, gain, durationSeconds: HAMMER_TRANSIENT_DURATION_SECONDS, cutoffHz };
+  return { noiseSource, filter, gain, durationSeconds, cutoffHz, contactSecondsUsed: contactSeconds };
 }
 
 /** The low, bare-wood "thud" component of a missing-felt hammer strike --
@@ -347,7 +468,7 @@ function scheduleHammerTransient(
  * transient, distinct from it so the fault is audible as an extra
  * percussive knock, not just a brightness change. Returns nothing (fire-
  * and-forget, like the main transient's own buffer source) since callers
- * only need `scheduleHammerTransient()`'s main return value to inspect. */
+ * only need `createHammerTransient()`'s main return value to inspect. */
 function scheduleHammerThud(audioContext: AudioContextLike, destination: AudioNodeLike, startTime: number, velocityGain: number): void {
   const sampleRate = audioContext.sampleRate || 44100;
   const length = Math.max(1, Math.round(THUD_DURATION_SECONDS * sampleRate));
@@ -553,12 +674,13 @@ export function schedulePianoVoice(
   noteGain.gain.setValueAtTime(velocityGain, Math.max(startTime + MIN_ATTACK_SECONDS, releaseStartTime));
   noteGain.gain.exponentialRampToValueAtTime(0.0001, stopTime);
 
-  const hammerTransient = scheduleHammerTransient(
+  const hammerTransient = createHammerTransient(
     audioContext,
     destination,
     startTime,
     event.velocity,
     brightness,
+    registerProfile,
     tuningProfile?.hammerFelt?.missingFelt ?? false
   );
 

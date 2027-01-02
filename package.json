@@ -21,7 +21,9 @@
     "build:render-tuning-demo": "esbuild scripts/render-tuning-demo.ts --bundle --outfile=scripts/render-tuning-demo.mjs --format=esm --platform=node --target=node20 --external:node-web-audio-api",
     "render:tuning-demo": "npm run build:render-tuning-demo --silent && node scripts/render-tuning-demo.mjs",
     "build:verify-realtime": "esbuild scripts/verify-realtime.ts --bundle --outfile=scripts/verify-realtime.mjs --format=esm --platform=node --target=node20 --external:node-web-audio-api",
-    "verify:realtime": "npm run build:verify-realtime --silent && node scripts/verify-realtime.mjs"
+    "verify:realtime": "npm run build:verify-realtime --silent && node scripts/verify-realtime.mjs",
+    "build:verify-hammer-spectrum": "esbuild scripts/verify-hammer-spectrum.ts --bundle --outfile=scripts/verify-hammer-spectrum.mjs --format=esm --platform=node --target=node20 --external:node-web-audio-api",
+    "verify:hammer-spectrum": "npm run build:verify-hammer-spectrum --silent && node scripts/verify-hammer-spectrum.mjs"
   },
   "devDependencies": {
     "@avioweave/midi-forge": "github:avioweave/midi-forge#main",

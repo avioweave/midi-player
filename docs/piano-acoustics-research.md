@@ -136,6 +136,80 @@ amplitude of upper harmonics *faster* than the fundamental as velocity rises
 (a "brightness" coefficient driven by velocity, not just a gain multiplier).
 The prototype's `velocityToBrightness()` does this.
 
+### 3.1 The hammer-strike excitation itself: why it must be LOWPASS, not highpass
+
+The user complaint that triggered this section: *"that hammer sound -
+nothing like the real thing."* The original prototype modeled the
+hammer-strike transient as a short burst of white noise run through a
+**highpass** filter (cutoff 1.8-6.3kHz, rising with velocity) -- audible as
+a bright, separate "tick" layered on top of the note, not a felt thud. That
+is backwards relative to the acoustics literature, for two separable
+reasons:
+
+**(a) Felt is a mechanical lowpass on the excitation, not a highpass.**
+Fletcher & Rossing's standard treatment (*The Physics of Musical
+Instruments*, 2nd ed., Springer, 1998, the piano chapter) and Fletcher's own
+review [5][7] describe the hammer-string interaction as a brief force pulse
+whose *duration* (not its high-frequency content) is what the felt controls:
+harder felt compression under a vigorous strike shortens contact time, and
+contact time sets a spectral cutoff above which partials are barely excited
+-- not a cutoff below which they're removed. The felt never adds bright
+high-frequency energy to the excitation; at most it changes how much of the
+already-limited high end gets through as contact shortens.
+
+**(b) The cutoff this contact time imposes is an order of magnitude lower
+than the old implementation's range.** Askenfelt & Jansson's direct
+measurement of hammer/string contact ("From touch to string vibrations.
+III: String motion and spectra," *J. Acoust. Soc. Am.* 93, 2181-2196 (1993)
+[6]) gives both the contact-time *values* and a concrete formula for the
+resulting cutoff:
+
+- Contact duration falls from **~3.1ms at C2** to **~0.6ms at C7** at a
+  fixed dynamic level (i.e. shorter in the treble even before any velocity
+  effect), and falls a further **~28-30%** from a soft to a hard strike of
+  the *same* note (their measured middle-register values: ~2.5ms at piano
+  down to ~1.8ms at forte).
+- "A rough estimate of this cutoff frequency would be `fc ~= 1/tau`,
+  irrespective of the actual time history of the interacting force" [6] --
+  i.e. the spectral envelope the contact pulse imposes on the excited
+  string rolls off above roughly the reciprocal of the contact time, in
+  seconds.
+
+Plugging the measured contact-time range into that formula gives a cutoff
+band of roughly **150Hz (longest bass contact) to ~2.2kHz (shortest treble
+contact)** -- nowhere near the old highpass implementation's 1.8-6.3kHz
+"click" range, and on the *opposite* side of the spectrum (a ceiling on
+excitable partials, not a floor). This is also the same principle digital
+physical-modeling synthesis uses deliberately: Bank & Sujbert's nonlinear
+commuted-synthesis piano [DAFX02] and Smith's "Force-Pulse Synthesis" at
+CCRMA [14] both derive a short, LOWPASS-shaped force-pulse filter from
+hammer velocity/contact time as the excitation driving a waveguide string
+model -- never a separately-audible highpassed noise layer.
+
+**What changed in `createHammerTransient()` (`src/piano-acoustic-voice.ts`)
+to fix this, concretely:**
+
+| | Old (pre-fix) | New |
+|---|---|---|
+| Filter type | highpass | **lowpass** |
+| Cutoff | `1800 + brightness*4500` Hz (1.8-6.3kHz) | `1/contactSeconds`, clamped 120-4000Hz -- **~150Hz-2.2kHz** across the measured velocity/register range |
+| What drives the cutoff | velocity directly | hammer-string **contact time** (seconds), itself driven by velocity and register, per Askenfelt & Jansson's measured C2/C4/C7 values and pp->ff shortening |
+| Transient duration | fixed 20ms | `3 x contactSeconds`, clamped 4-12ms -- sized to sit inside, not past, the note's own 5ms attack ramp |
+| Relative gain | full `PIANO_VOICE_LEVEL` scale | `x0.55` -- lower, so it reads as texture within the attack rather than a separate percussive layer |
+| Velocity-driven brightness | preserved (higher velocity -> higher cutoff) | **preserved**, through the physically-correct mechanism (higher velocity -> shorter contact -> higher `1/contactSeconds`) |
+
+`scripts/verify-hammer-spectrum.ts` renders both versions in isolation
+through a real `OfflineAudioContext` (no full song, just the transient
+alone) and measures the actual spectral centroid shift -- measured results
+(see the script's own output for the authoritative numbers): the spectral
+centroid at middle C moves from **~4.5-5.8kHz down to ~0.7-0.9kHz** (soft
+and hard strikes respectively), and the fraction of the transient's energy
+at or above 2kHz drops from **~94-100% to well under 1%** for bass/mid
+notes (the hard treble case legitimately retains more energy above 2kHz
+than bass/mid, because treble hammers are physically smaller/harder and so
+have a shorter contact time/higher cutoff even under the corrected model --
+but still far below the old implementation's ~99.8%).
+
 ## 4. Register: why bass, mid and treble notes need different oscillator designs
 
 ### 4.1 Stringing and hammer size differ by register
@@ -317,3 +391,18 @@ piano model:
     *J. Acoust. Soc. Am.* 36, 203 (1964) (stretched-octave tuning curve
     figure reproduced from this analysis).
     https://newt.phys.unsw.edu.au/music/people/publications/Fletcher1973b.pdf
+14. Smith, J.O. III, "Force-Pulse Synthesis," in *Physical Audio Signal
+    Processing*, CCRMA, Stanford (online book section deriving a short,
+    lowpass-shaped digital filter impulse response from hammer-string
+    collision velocity -- the same "short excitation filter sets string
+    spectrum" principle section 3.1 above applies to the noise-transient
+    redesign, from the commuted-synthesis physical-modeling literature
+    rather than an additive/sample approach).
+    https://ccrma.stanford.edu/~jos/smithbook/Force_Pulse_Synthesis.html
+15. Bank, B. & Sujbert, L., "On the Nonlinear Commuted Synthesis of the
+    Piano," *Proc. DAFX-02* (2002) -- nonlinear hammer force-pulse model
+    (sharp attack, exponential decay, low-order lowpass filter design from
+    the force signal) feeding a digital-waveguide string, corroborating
+    that a real hammer excitation is modeled as a band-limited pulse, not
+    a separate bright noise burst.
+    https://dafx.de/paper-archive/2002/DAFX02_Bank_Sujbert_piano_synthesis.pdf

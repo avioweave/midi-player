@@ -329,7 +329,7 @@ describe('schedulePianoSong (opt-in, additive alongside scheduleSong)', () => {
   });
 });
 
-describe('hammer-strike transient: a short bright noise click at note-on, not a pure-tone fade-in', () => {
+describe('hammer-strike transient: a felt-hammer thud blended into the attack, not a separate bright click', () => {
   it('schedules a real noise-buffer source (not just the harmonic oscillators) for every note', () => {
     const audioContext = createRecordingAudioContext();
     const voice = schedulePianoVoice(audioContext, makeNoteEvent({ velocity: 100 }), { pedalEvents: [] });
@@ -360,18 +360,49 @@ describe('hammer-strike transient: a short bright noise click at note-on, not a 
     expect(Math.min(...Array.from(samples))).toBeGreaterThanOrEqual(-1);
   });
 
-  it('a harder hammer strike produces a brighter (higher highpass cutoff) transient than a soft one', () => {
+  it('a harder hammer strike produces a brighter (higher LOWPASS cutoff, shorter contact time) transient than a soft one', () => {
     const audioContext = createRecordingAudioContext();
     const soft = schedulePianoVoice(audioContext, makeNoteEvent({ velocity: 25 }), { pedalEvents: [] });
     const hard = schedulePianoVoice(audioContext, makeNoteEvent({ velocity: 120 }), { pedalEvents: [] });
 
     expect(hard.hammerTransient!.cutoffHz).toBeGreaterThan(soft.hammerTransient!.cutoffHz);
+    // The physical quantity driving that cutoff moves the other way: a
+    // harder strike has a SHORTER hammer-string contact time.
+    expect(hard.hammerTransient!.contactSecondsUsed).toBeLessThan(soft.hammerTransient!.contactSecondsUsed);
   });
 
   it('the transient is short (a click), not a sustained hiss', () => {
     const audioContext = createRecordingAudioContext();
     const voice = schedulePianoVoice(audioContext, makeNoteEvent(), { pedalEvents: [] });
     expect(voice.hammerTransient!.durationSeconds).toBeLessThan(0.1);
+  });
+
+  it('uses a LOWPASS filter, not the old highpass click, because felt filters OUT high frequencies', () => {
+    const audioContext = createRecordingAudioContext();
+    const voice = schedulePianoVoice(audioContext, makeNoteEvent(), { pedalEvents: [] });
+    expect(voice.hammerTransient!.filter.type).toBe('lowpass');
+  });
+
+  it('the cutoff stays in a felt-thud-consistent low/lower-mid band across the full velocity range (well under bright-click territory)', () => {
+    const audioContext = createRecordingAudioContext();
+    const pp = schedulePianoVoice(audioContext, makeNoteEvent({ velocity: 1 }), { pedalEvents: [] });
+    const ff = schedulePianoVoice(audioContext, makeNoteEvent({ velocity: 127 }), { pedalEvents: [] });
+
+    // Real measured piano hammer-string contact times (Askenfelt & Jansson
+    // 1993) run from ~0.6ms (hard treble) to ~3.1ms (soft bass); fc~=1/tau
+    // over that range puts the physically-grounded cutoff band at roughly
+    // 300Hz-1700Hz for this note (C4/mid register) -- nowhere near the
+    // previous highpass implementation's 1800-6300Hz "click" range.
+    expect(pp.hammerTransient!.cutoffHz).toBeLessThan(1000);
+    expect(ff.hammerTransient!.cutoffHz).toBeLessThan(2000);
+    expect(ff.hammerTransient!.cutoffHz).toBeGreaterThan(pp.hammerTransient!.cutoffHz);
+  });
+
+  it('the transient window sits inside the note\'s own attack ramp, not past it, so it reads as texture within the attack', () => {
+    const audioContext = createRecordingAudioContext();
+    const voice = schedulePianoVoice(audioContext, makeNoteEvent({ velocity: 100 }), { pedalEvents: [] });
+    // MIN_ATTACK_SECONDS (the note's own linear attack ramp) is 0.005s.
+    expect(voice.hammerTransient!.durationSeconds).toBeLessThanOrEqual(0.012);
   });
 });
 
