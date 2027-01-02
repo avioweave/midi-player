@@ -10,7 +10,7 @@ Part of the [AvioWeave](https://github.com/avioweave) family.
 
 ## Status: real, tested TypeScript package — merged to main
 
-A working npm package extracted from Lewis's original browser MIDI player, with a full automated
+A working npm package extracted from an earlier browser MIDI player, with a full automated
 test suite, including a real integration test against
 [avioweave/midi-forge](https://github.com/avioweave/midi-forge)'s actual generator output. See
 `avioweave/avioweave#22` for the tracking issue.
@@ -139,9 +139,10 @@ API) parses back to the exact same note count, every note resolves to a concrete
 oscillator assignment, and the engine actually builds and starts real Web Audio oscillator nodes
 (recorded start/stop calls, one pair per note, correct timing) for every one of them.
 
-## Reference: the original player
-Lewis built an earlier version of this before bworlds existed — a late-90s MIDI player restored
-with Web Audio. Design carried forward (and now real, tested code, not just inspection notes):
+## Design heritage: the original player
+This package's oscillator-synthesis design carries forward an earlier browser MIDI player (a
+late-90s MIDI player restored with Web Audio). That design is now real, tested code — not just
+inspection notes:
 - **Oscillator-only playback**: sine/triangle/square/sawtooth waves for every melodic note, plus a
   small set of synthesized drum-kit voices (`resolveDrumWaveform` — drums never get pitch-shifted
   into melodic territory, nearest-match if no dedicated voice exists for the exact note).
@@ -157,7 +158,7 @@ with Web Audio. Design carried forward (and now real, tested code, not just insp
 - **Bring-your-own-MIDI**: `parseMidiFile()` takes raw bytes from any source — a local file input,
   a fetch, or (as proven in the integration test) `@avioweave/midi-forge`'s `songToMidiBytes()`.
 
-## Other playback approaches considered — NOT what this package currently ships, still Lewis's call
+## Other playback approaches considered — not yet adopted
 The pure-oscillator engine (above) is this package's current, shipped approach. Other real avenues
 remain on the table, unchanged from the original tracking issue:
 
@@ -173,7 +174,7 @@ for MOD-family files alongside MIDI, since it sidesteps the licensing question e
 format level rather than needing a clever synthesis trick.
 
 ### Option C: OPL2 FM-chip emulation + CMF (proven, zero licensing exposure)
-Lewis's GameMaker: Sandbox Edition project already has a **real, working, self-authored OPL2
+The GameMaker: Sandbox Edition project already has a **real, working, self-authored OPL2
 (YM3812) FM-synthesis emulator** at `~/dev/GameMaker-patchwork/web/src/audio/opl.ts`, explicitly
 documented in that project's own third-party credits as "no emulator's code was adapted" — a
 clean-room implementation, fully MIT-safe. It plays `.CMF` files (the DOS Sound Blaster FM format)
@@ -191,24 +192,24 @@ integration) as the current baseline — that doesn't foreclose MOD-embedded or 
 compatibility layers for *other* file formats alongside MIDI, or a properly licensed sample library
 down the line; decide those independently if/when there's a real need.
 
-### Known Option C limitations (Lewis's own account)
+### Known Option C limitations
 - The OPL2/CMF instrument set is limited compared to a real sampled soundbank — real constraint,
   not a licensing one. It's a usable base to START from, not a finished palette.
 - Techniques like chorus are genuinely hard to get right on FM synthesis; expect to spend real
   effort here, not treat it as a quick win.
 - The instrument patches, played as-is, sound exactly like GameMaker's own 90s-DOS-game voice —
-  which is honest (Lewis made both the synth and the patches himself, no third-party IP involved),
-  but whether that's the right AESTHETIC for AvioWeave's sim is still an open call for Lewis, not
+  which is honest (the synth and patches are original work, no third-party IP involved), but
+  whether that's the right AESTHETIC for AvioWeave's sim remains an open product decision, not
   a licensing question to resolve in code.
 
 ### Testing methodology (carry this forward, not just the player itself)
-Lewis's actual process for the original player: gather a pile of real-world MIDI files — some
+The original player's testing process: gather a pile of real-world MIDI files — some
 large and genuinely complex — and run each one through to find what's missing or broken. That
 exhaustive, corpus-driven approach is exactly why the original player supports more of the format
 than most browser MIDI players bother with. This pass added a real integration test (midi-forge
 output) and unit tests for the pitch/profile/mapper logic, but has **not** run a broad real-world
 MIDI corpus through the parser/engine — that's the natural next step before calling this
-production-ready for arbitrary bring-your-own-MIDI use, same methodology Lewis used originally, not
+production-ready for arbitrary bring-your-own-MIDI use, same methodology used originally, not
 yet repeated here. The same corpus approach applies to MOD-family files if Option B is pursued.
 
-> **Working codename — not yet confirmed by Lewis.**
+> **Working codename — subject to change before a 1.0 release.**
