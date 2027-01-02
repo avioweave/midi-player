@@ -803,6 +803,130 @@
     return Math.pow(2, total / 12);
   }
 
+  // src/tuning-profile.ts
+  var REFERENCE_PITCH_PRESETS = {
+    baroque415: {
+      label: "Baroque pitch (~415 Hz)",
+      hz: 415,
+      note: 'French Baroque "Kammerton", ~a semitone below A440; the common default for period-instrument Baroque performance today.'
+    },
+    classicalEra430: {
+      label: "Classical-era pitch (~430 Hz)",
+      hz: 430,
+      note: "Representative of documented Classical-era tuning forks (422-435 Hz, ISO Focus+ 2012); 430 Hz is a round midpoint, not one measurement."
+    },
+    diapasonNormal435: {
+      label: "Diapason normal, 1859 French standard (435 Hz)",
+      hz: 435,
+      note: "France's 1859 legal pitch standard, the first nationwide pitch standardization, later adopted internationally at Vienna 1885."
+    },
+    oldPhilharmonic452: {
+      label: "Old Philharmonic pitch (~452 Hz)",
+      hz: 452,
+      note: "19th-century sharp British orchestral/concert-hall standard, used in some London halls until replaced in 1896."
+    },
+    newPhilharmonic439: {
+      label: "New Philharmonic pitch (439 Hz)",
+      hz: 439,
+      note: "Britain's 1896 replacement for the old Philharmonic pitch, itself replaced by A440 in 1939."
+    },
+    a440: {
+      label: "A440 (modern standard, default)",
+      hz: 440,
+      note: "1939 London conference recommendation; ISO standard since 1955, reaffirmed as ISO 16 in 1975."
+    }
+  };
+  var MODERN_A4_HZ = 440;
+  function resolveReferencePitchHz(reference) {
+    if (reference === void 0) return MODERN_A4_HZ;
+    if (typeof reference === "object") return reference.hz;
+    return REFERENCE_PITCH_PRESETS[reference].hz;
+  }
+  function referencePitchRatio(reference) {
+    return resolveReferencePitchHz(reference) / MODERN_A4_HZ;
+  }
+  function evaluateRegisterDriftCents(curve, note) {
+    if (!curve || curve.length === 0) return 0;
+    const sorted = [...curve].sort((a, b) => a.note - b.note);
+    if (note <= sorted[0].note) return sorted[0].cents;
+    if (note >= sorted[sorted.length - 1].note) return sorted[sorted.length - 1].cents;
+    for (let i2 = 0; i2 < sorted.length - 1; i2 += 1) {
+      const left = sorted[i2];
+      const right = sorted[i2 + 1];
+      if (note >= left.note && note <= right.note) {
+        const span = right.note - left.note;
+        const t = span === 0 ? 0 : (note - left.note) / span;
+        return left.cents + t * (right.cents - left.cents);
+      }
+    }
+    return 0;
+  }
+  var SLIGHTLY_FLAT_BASS_CURVE = [
+    { note: 21, cents: -12 },
+    { note: 47, cents: -4 },
+    { note: 48, cents: 0 },
+    { note: 108, cents: 0 }
+  ];
+  var SLIGHTLY_SHARP_TREBLE_CURVE = [
+    { note: 21, cents: 0 },
+    { note: 71, cents: 0 },
+    { note: 72, cents: 4 },
+    { note: 108, cents: 10 }
+  ];
+  var UNEVEN_REGISTER_DRIFT_CURVE = [
+    { note: 21, cents: -15 },
+    { note: 47, cents: -5 },
+    { note: 60, cents: 0 },
+    { note: 72, cents: 6 },
+    { note: 108, cents: 16 }
+  ];
+  var PRISTINE_TUNING_PROFILE = { label: "Pristine (A440, no faults)" };
+  var HONKY_TONK_TUNING_PROFILE = {
+    label: "Honky-tonk (wide unison detuning)",
+    unisonFault: { lostGripExtraCents: 9 }
+  };
+  var BADLY_OUT_OF_TUNE_SALOON_PROFILE = {
+    label: "Badly out-of-tune saloon piano",
+    registerDriftCurve: UNEVEN_REGISTER_DRIFT_CURVE,
+    wireTension: { biasCents: -8, wobbleDepthCents: 6, wobbleRateHz: 4.5 },
+    stretchMultiplier: 1.8,
+    unisonFault: { missingStringCount: 1, lostGripExtraCents: 14 },
+    hammerFelt: { missingFelt: true }
+  };
+  var MOSTLY_FINE_ONE_WEAK_STRING_PROFILE = {
+    label: "Mostly fine, one weak string",
+    unisonFault: { lostGripExtraCents: 6 }
+  };
+  function centsToRatio(cents) {
+    return Math.pow(2, cents / 1200);
+  }
+  function totalBiasCentsForNote(profile, note) {
+    if (!profile) return 0;
+    const driftCents = evaluateRegisterDriftCents(profile.registerDriftCurve, note);
+    const wireBias = profile.wireTension?.biasCents ?? 0;
+    return driftCents + wireBias;
+  }
+  function wobbleAppliesFor(fault) {
+    return !!fault && fault.biasCents < 0 && (fault.wobbleDepthCents ?? 0) > 0;
+  }
+  function resolveUnisonStringPlan(registerProfile, unisonCount, fault) {
+    const baseDetunes = Array.from(
+      { length: unisonCount },
+      (_, string) => unisonCount > 1 ? (string - (unisonCount - 1) / 2) * registerProfile.unisonDetuneCents : 0
+    );
+    const missing = Math.max(0, Math.min(unisonCount - 1, fault?.missingStringCount ?? 0));
+    const lostGripExtraCents = fault?.lostGripExtraCents ?? 0;
+    const order = baseDetunes.map((detune, originalIndex) => ({ originalIndex, detune })).sort((a, b) => Math.abs(b.detune) - Math.abs(a.detune));
+    const droppedIndices = new Set(order.slice(0, missing).map((entry) => entry.originalIndex));
+    const remaining = order.filter((entry) => !droppedIndices.has(entry.originalIndex));
+    if (lostGripExtraCents !== 0 && remaining.length > 0) {
+      const target = remaining.reduce((furthest, entry) => Math.abs(entry.detune) > Math.abs(furthest.detune) ? entry : furthest);
+      const sign = target.detune === 0 ? 1 : Math.sign(target.detune);
+      target.detune += sign * lostGripExtraCents;
+    }
+    return remaining.sort((a, b) => a.originalIndex - b.originalIndex).map((entry) => ({ originalIndex: entry.originalIndex, detuneCents: entry.detune }));
+  }
+
   // src/piano-acoustic-voice.ts
   var SUSTAIN_PEDAL_CONTROLLER = 64;
   var PEDAL_DOWN_THRESHOLD = 64;
@@ -873,7 +997,11 @@
   var HAMMER_TRANSIENT_DURATION_SECONDS = 0.02;
   var HAMMER_CUTOFF_BASE_HZ = 1800;
   var HAMMER_CUTOFF_VELOCITY_RANGE_HZ = 4500;
-  function scheduleHammerTransient(audioContext2, destination, startTime, velocity, brightness) {
+  var MISSING_FELT_CUTOFF_BONUS_HZ = 2200;
+  var MISSING_FELT_GAIN_MULTIPLIER = 1.6;
+  var THUD_DURATION_SECONDS = 0.035;
+  var THUD_CUTOFF_HZ = 220;
+  function scheduleHammerTransient(audioContext2, destination, startTime, velocity, brightness, missingFelt = false) {
     if (typeof audioContext2.createBufferSource !== "function" || typeof audioContext2.createBuffer !== "function") {
       return null;
     }
@@ -888,12 +1016,12 @@
     noiseSource.buffer = buffer;
     const filter = audioContext2.createBiquadFilter();
     filter.type = "highpass";
-    const cutoffHz = HAMMER_CUTOFF_BASE_HZ + brightness * HAMMER_CUTOFF_VELOCITY_RANGE_HZ;
+    const cutoffHz = HAMMER_CUTOFF_BASE_HZ + brightness * HAMMER_CUTOFF_VELOCITY_RANGE_HZ + (missingFelt ? MISSING_FELT_CUTOFF_BONUS_HZ : 0);
     filter.frequency.setValueAtTime(cutoffHz, startTime);
     filter.Q.setValueAtTime(0.7, startTime);
     const gain = audioContext2.createGain();
     const velocityGain = Math.max(0.08, Math.min(1, velocity / 110));
-    const peakGain = 0.06 + 0.16 * velocityGain;
+    const peakGain = (0.06 + 0.16 * velocityGain) * (missingFelt ? MISSING_FELT_GAIN_MULTIPLIER : 1);
     gain.gain.setValueAtTime(1e-4, startTime);
     gain.gain.linearRampToValueAtTime(peakGain, startTime + 2e-3);
     gain.gain.exponentialRampToValueAtTime(1e-4, startTime + HAMMER_TRANSIENT_DURATION_SECONDS);
@@ -902,7 +1030,35 @@
     gain.connect(destination);
     noiseSource.start(startTime);
     noiseSource.stop(startTime + HAMMER_TRANSIENT_DURATION_SECONDS + 0.01);
+    if (missingFelt) {
+      scheduleHammerThud(audioContext2, destination, startTime, velocityGain);
+    }
     return { noiseSource, filter, gain, durationSeconds: HAMMER_TRANSIENT_DURATION_SECONDS, cutoffHz };
+  }
+  function scheduleHammerThud(audioContext2, destination, startTime, velocityGain) {
+    const sampleRate = audioContext2.sampleRate || 44100;
+    const length = Math.max(1, Math.round(THUD_DURATION_SECONDS * sampleRate));
+    const buffer = audioContext2.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i2 = 0; i2 < data.length; i2 += 1) {
+      data[i2] = Math.random() * 2 - 1;
+    }
+    const noiseSource = audioContext2.createBufferSource();
+    noiseSource.buffer = buffer;
+    const filter = audioContext2.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(THUD_CUTOFF_HZ, startTime);
+    filter.Q.setValueAtTime(0.9, startTime);
+    const gain = audioContext2.createGain();
+    const peakGain = 0.1 + 0.18 * velocityGain;
+    gain.gain.setValueAtTime(1e-4, startTime);
+    gain.gain.linearRampToValueAtTime(peakGain, startTime + 4e-3);
+    gain.gain.exponentialRampToValueAtTime(1e-4, startTime + THUD_DURATION_SECONDS);
+    noiseSource.connect(filter);
+    filter.connect(gain);
+    gain.connect(destination);
+    noiseSource.start(startTime);
+    noiseSource.stop(startTime + THUD_DURATION_SECONDS + 0.01);
   }
   function schedulePianoVoice(audioContext2, event, options = {}) {
     const registerProfile = options.registerProfile ?? getPianoRegisterProfile(event.note);
@@ -911,9 +1067,16 @@
     const noteOffTime = startTime + event.duration;
     const releaseStartTime = resolveSustainReleaseTime(pedalEvents, event.channel, noteOffTime);
     const stopTime = releaseStartTime + registerProfile.naturalDecaySeconds;
-    const fundamentalHz = midiNoteToFrequencyHz(event.note);
+    const tuningProfile = options.tuningProfile;
+    const fundamentalHz = midiNoteToFrequencyHz(event.note) * referencePitchRatio(tuningProfile?.referencePitch);
     const brightness = velocityToBrightness(event.velocity);
     const velocityGain = Math.max(0.08, Math.min(1, event.velocity / 110));
+    const effectiveInharmonicityCoefficient = registerProfile.inharmonicityCoefficient * (tuningProfile?.stretchMultiplier ?? 1);
+    const biasCents = totalBiasCentsForNote(tuningProfile, event.note);
+    const biasRatio = centsToRatio(biasCents);
+    const hasWobble = wobbleAppliesFor(tuningProfile?.wireTension);
+    const wobbleDepthCents = tuningProfile?.wireTension?.wobbleDepthCents ?? 0;
+    const wobbleRateHz = tuningProfile?.wireTension?.wobbleRateHz ?? 4;
     const noteGain = audioContext2.createGain();
     noteGain.connect(audioContext2.destination);
     const oscillators = [];
@@ -922,16 +1085,30 @@
       const isFundamental = partial.ratio === 1;
       const brightnessWeight = isFundamental ? 1 : 0.4 + 0.6 * brightness;
       const partialGain = partial.gain * brightnessWeight / partialGainSum;
-      const partialFrequencyHz = stretchedPartialFrequencyHz(fundamentalHz, partial.ratio, registerProfile.inharmonicityCoefficient);
+      const partialFrequencyHz = stretchedPartialFrequencyHz(fundamentalHz, partial.ratio, effectiveInharmonicityCoefficient) * biasRatio;
       const unisonCount = isFundamental ? registerProfile.unisonStrings : 1;
-      for (let string = 0; string < unisonCount; string += 1) {
-        const detuneCents = unisonCount > 1 ? (string - (unisonCount - 1) / 2) * registerProfile.unisonDetuneCents : 0;
+      const unisonPlan = isFundamental ? resolveUnisonStringPlan(registerProfile, unisonCount, tuningProfile?.unisonFault) : [{ originalIndex: 0, detuneCents: 0 }];
+      const soundingStringCount = unisonPlan.length;
+      for (const { detuneCents } of unisonPlan) {
         const detunedFrequencyHz = partialFrequencyHz * Math.pow(2, detuneCents / 1200);
         const oscillator = audioContext2.createOscillator();
         oscillator.type = "sine";
         oscillator.frequency.setValueAtTime(detunedFrequencyHz, startTime);
+        if (isFundamental && hasWobble) {
+          const wobbleRatioUp = Math.pow(2, wobbleDepthCents / 1200);
+          const wobbleRatioDown = Math.pow(2, -wobbleDepthCents / 1200);
+          const cycleSeconds = 1 / Math.max(0.5, wobbleRateHz);
+          const heldSeconds = Math.max(0, releaseStartTime - startTime);
+          const steps = Math.max(1, Math.min(40, Math.floor(heldSeconds / (cycleSeconds / 2))));
+          for (let step = 1; step <= steps; step += 1) {
+            const t = startTime + step * (cycleSeconds / 2);
+            if (t >= stopTime) break;
+            const ratio = step % 2 === 1 ? wobbleRatioUp : wobbleRatioDown;
+            oscillator.frequency.linearRampToValueAtTime(detunedFrequencyHz * ratio, t);
+          }
+        }
         const partialGainNode = audioContext2.createGain();
-        partialGainNode.gain.setValueAtTime(partialGain / unisonCount, startTime);
+        partialGainNode.gain.setValueAtTime(partialGain / soundingStringCount, startTime);
         oscillator.connect(partialGainNode);
         partialGainNode.connect(noteGain);
         oscillator.start(startTime);
@@ -943,11 +1120,25 @@
     noteGain.gain.linearRampToValueAtTime(velocityGain, startTime + MIN_ATTACK_SECONDS);
     noteGain.gain.setValueAtTime(velocityGain, Math.max(startTime + MIN_ATTACK_SECONDS, releaseStartTime));
     noteGain.gain.exponentialRampToValueAtTime(1e-4, stopTime);
-    const hammerTransient = scheduleHammerTransient(audioContext2, audioContext2.destination, startTime, event.velocity, brightness);
+    const hammerTransient = scheduleHammerTransient(
+      audioContext2,
+      audioContext2.destination,
+      startTime,
+      event.velocity,
+      brightness,
+      tuningProfile?.hammerFelt?.missingFelt ?? false
+    );
     return { event, registerProfile, startTime, noteOffTime, releaseStartTime, stopTime, oscillators, noteGain, hammerTransient };
   }
 
   // src/instrument-family-voices.ts
+  var HONKY_TONK_PROGRAM = 3;
+  function resolveTuningProfileForNote(event, context) {
+    const explicit = context.tuningProfileByTrack?.[event.trackIndex];
+    if (explicit) return explicit;
+    if (event.program === HONKY_TONK_PROGRAM) return HONKY_TONK_TUNING_PROFILE;
+    return void 0;
+  }
   var pianoFamilyVoice = {
     name: "piano",
     programRange: [0, 7],
@@ -965,7 +1156,11 @@
         }));
         pedalEventsByChannel.set(event.channel, shiftedPedalEvents);
       }
-      const pianoVoice = schedulePianoVoice(audioContext2, shiftedEvent, { pedalEvents: pedalEventsByChannel.get(event.channel) });
+      const tuningProfile = resolveTuningProfileForNote(event, context);
+      const pianoVoice = schedulePianoVoice(audioContext2, shiftedEvent, {
+        pedalEvents: pedalEventsByChannel.get(event.channel),
+        tuningProfile
+      });
       return {
         event,
         startTime: pianoVoice.startTime,
@@ -991,7 +1186,13 @@
     const profile = options.profile ?? "gm";
     const startAt = options.startAt ?? audioContext2.currentTime;
     const voices = [];
-    const familyContext = { song, trackSoundMap, profile, startAt };
+    const familyContext = {
+      song,
+      trackSoundMap,
+      profile,
+      startAt,
+      tuningProfileByTrack: options.tuningProfileByTrack
+    };
     const familyCache = /* @__PURE__ */ new Map();
     for (const event of song.events) {
       const assignment = resolvePlaybackAssignment(event, trackSoundMap, profile);
@@ -1080,7 +1281,7 @@
     let state = "idle";
     let baseOffsetMs = 0;
     let startedAtAudioTime = 0;
-    let activeVoices = [];
+    let activeVoices2 = [];
     const timeUpdateCallbacks = /* @__PURE__ */ new Set();
     let timeUpdateTimer = null;
     function clampMs(ms2) {
@@ -1093,21 +1294,21 @@
       const elapsedMs = Math.max(0, (audioContext2.currentTime - startedAtAudioTime) * 1e3);
       return clampMs(baseOffsetMs + elapsedMs);
     }
-    function stopActiveVoices() {
-      for (const voice of activeVoices) {
+    function stopActiveVoices2() {
+      for (const voice of activeVoices2) {
         try {
           voice.oscillator.stop(audioContext2.currentTime);
         } catch {
         }
         voice.oscillator.onended = null;
       }
-      activeVoices = [];
+      activeVoices2 = [];
     }
     function noteIsAudible(event, offsetSeconds) {
       return event.start + event.duration > offsetSeconds;
     }
     function scheduleFrom(offsetMs) {
-      stopActiveVoices();
+      stopActiveVoices2();
       const offsetSeconds = offsetMs / 1e3;
       const startAt = audioContext2.currentTime;
       for (const event of song.events) {
@@ -1137,7 +1338,7 @@
         gainNode.gain.exponentialRampToValueAtTime(1e-4, stopAt);
         oscillator.start(when);
         oscillator.stop(stopAt + 0.02);
-        activeVoices.push({ trackIndex: event.trackIndex, oscillator, gainNode });
+        activeVoices2.push({ trackIndex: event.trackIndex, oscillator, gainNode });
       }
       baseOffsetMs = offsetMs;
       startedAtAudioTime = startAt;
@@ -1169,7 +1370,7 @@
     function pause() {
       if (state !== "playing") return;
       const ms2 = computeCurrentTimeMs();
-      stopActiveVoices();
+      stopActiveVoices2();
       baseOffsetMs = ms2;
       state = "paused";
       emitTimeUpdate(ms2);
@@ -1181,7 +1382,7 @@
       startTimeUpdateLoop();
     }
     function stop() {
-      stopActiveVoices();
+      stopActiveVoices2();
       baseOffsetMs = 0;
       state = "stopped";
       stopTimeUpdateLoop();
@@ -1216,7 +1417,7 @@
         return trackVolumes.get(trackIndex) ?? 1;
       },
       eq,
-      getActiveVoiceCount: () => activeVoices.length,
+      getActiveVoiceCount: () => activeVoices2.length,
       dispose: stopTimeUpdateLoop
     };
   }
@@ -5023,6 +5224,260 @@ Please report this to https://github.com/markedjs/marked.`;
     }
   }
 
+  // docs-src/tuning-demo.ts
+  function log2(message) {
+    const pane = document.getElementById("log");
+    if (pane) {
+      pane.textContent += message + "\n";
+      pane.scrollTop = pane.scrollHeight;
+    }
+    console.log("[tuning demo]", message);
+  }
+  var sharedAudioContext2 = null;
+  function getAudioContext2() {
+    if (!sharedAudioContext2) sharedAudioContext2 = new AudioContext();
+    return sharedAudioContext2;
+  }
+  var activeVoices = [];
+  function stopActiveVoices(ctx) {
+    const now = ctx.currentTime;
+    for (const voice of activeVoices) {
+      try {
+        voice.source?.stop(now);
+      } catch {
+      }
+      if (voice.pianoVoice) {
+        for (const partial of voice.pianoVoice.oscillators) {
+          try {
+            partial.oscillator.stop(now + 0.02);
+          } catch {
+          }
+        }
+        try {
+          voice.pianoVoice.hammerTransient?.noiseSource.stop(now);
+        } catch {
+        }
+      }
+    }
+    activeVoices = [];
+  }
+  function makeNoteEvent2(overrides) {
+    return {
+      trackIndex: 0,
+      channel: 0,
+      note: 60,
+      velocity: 100,
+      program: 0,
+      bankMsb: 0,
+      bankLsb: 0,
+      dataEntryMsb: 0,
+      channelVolume: 100,
+      expression: 127,
+      pan: 64,
+      sostenuto: 0,
+      softPedal: 0,
+      resonance: 64,
+      releaseTime: 64,
+      attackTime: 64,
+      brightness: 64,
+      reverbSend: 0,
+      tremoloDepth: 0,
+      chorusSend: 0,
+      celesteDepth: 0,
+      modulation: 0,
+      nrpnLsb: 0,
+      nrpnMsb: 0,
+      rpnLsb: 127,
+      rpnMsb: 127,
+      pitchBendSensitivity: 2,
+      pitchBendValue: 8192,
+      fineTuneSemitones: 0,
+      coarseTuneSemitones: 0,
+      start: 0,
+      duration: 0.55,
+      ...overrides
+    };
+  }
+  function buildDemoPhrase(trackIndex) {
+    const notes = [36, 43, 48, 52, 55, 60, 64, 67, 72, 76, 79, 84, 91, 96];
+    return notes.map((note, index) => makeNoteEvent2({ trackIndex, note, start: index * 0.35, duration: 0.5 }));
+  }
+  function makeDemoSong(trackIndex) {
+    const events = buildDemoPhrase(trackIndex);
+    const duration = events.reduce((m, e) => Math.max(m, e.start + e.duration), 0) + 1.5;
+    return {
+      format: 1,
+      trackCount: 1,
+      division: 480,
+      duration,
+      events,
+      infoEvents: [],
+      trackSummaries: [
+        {
+          index: trackIndex,
+          name: "Tuning demo phrase",
+          hasPlayableNotes: true,
+          noteCount: events.length,
+          lyricCount: 0,
+          programCount: 1,
+          controlChangeCount: 0,
+          tempoCount: 0,
+          sysexCount: 0,
+          metaCount: 0,
+          programValues: [0],
+          controlNumbers: [],
+          descriptions: []
+        }
+      ],
+      textMetadata: { copyright: [], text: [], instrument: [] },
+      tempoMap: []
+    };
+  }
+  var NAMED_PRESETS = {
+    pristine: PRISTINE_TUNING_PROFILE,
+    honkyTonk: HONKY_TONK_TUNING_PROFILE,
+    badlyOutOfTuneSaloon: BADLY_OUT_OF_TUNE_SALOON_PROFILE,
+    mostlyFineOneWeakString: MOSTLY_FINE_ONE_WEAK_STRING_PROFILE
+  };
+  var DRIFT_CURVES = {
+    none: void 0,
+    flatBass: SLIGHTLY_FLAT_BASS_CURVE,
+    sharpTreble: SLIGHTLY_SHARP_TREBLE_CURVE,
+    uneven: UNEVEN_REGISTER_DRIFT_CURVE
+  };
+  function els() {
+    return {
+      trackSelect: document.getElementById("tuning-track-select"),
+      presetSelect: document.getElementById("tuning-preset-select"),
+      referenceSelect: document.getElementById("tuning-reference-select"),
+      driftSelect: document.getElementById("tuning-drift-select"),
+      wireBias: document.getElementById("tuning-wire-bias"),
+      wireBiasVal: document.getElementById("tuning-wire-bias-val"),
+      wobbleDepth: document.getElementById("tuning-wobble-depth"),
+      wobbleDepthVal: document.getElementById("tuning-wobble-depth-val"),
+      stretch: document.getElementById("tuning-stretch"),
+      stretchVal: document.getElementById("tuning-stretch-val"),
+      missingString: document.getElementById("tuning-missing-string"),
+      lostGrip: document.getElementById("tuning-lost-grip"),
+      lostGripVal: document.getElementById("tuning-lost-grip-val"),
+      hammerFelt: document.getElementById("tuning-hammer-felt"),
+      playPristine: document.getElementById("btn-tuning-play-pristine"),
+      playFault: document.getElementById("btn-tuning-play-fault"),
+      summary: document.getElementById("tuning-profile-summary")
+    };
+  }
+  function currentTrackIndex(loadedSong) {
+    const e = els();
+    if (!loadedSong || e.trackSelect.value === "demo-phrase") return 0;
+    return Number(e.trackSelect.value);
+  }
+  function buildProfileFromControls() {
+    const e = els();
+    if (e.presetSelect.value !== "custom") {
+      return NAMED_PRESETS[e.presetSelect.value] ?? PRISTINE_TUNING_PROFILE;
+    }
+    const referenceValue = e.referenceSelect.value;
+    const referencePitch = referenceValue === "a440" ? void 0 : referenceValue;
+    const biasCents = Number(e.wireBias.value);
+    const wobbleDepthCents = Number(e.wobbleDepth.value);
+    const stretchMultiplier = Number(e.stretch.value);
+    const missingStringCount = e.missingString.checked ? 1 : 0;
+    const lostGripExtraCents = Number(e.lostGrip.value);
+    const missingFelt = e.hammerFelt.checked;
+    const profile = {
+      label: "Custom",
+      referencePitch,
+      registerDriftCurve: DRIFT_CURVES[e.driftSelect.value],
+      wireTension: biasCents !== 0 || wobbleDepthCents > 0 ? { biasCents, wobbleDepthCents, wobbleRateHz: 4.5 } : void 0,
+      stretchMultiplier: stretchMultiplier !== 1 ? stretchMultiplier : void 0,
+      unisonFault: missingStringCount > 0 || lostGripExtraCents > 0 ? { missingStringCount, lostGripExtraCents } : void 0,
+      hammerFelt: missingFelt ? { missingFelt: true } : void 0
+    };
+    return profile;
+  }
+  function describeProfile(profile) {
+    if (profile === PRISTINE_TUNING_PROFILE || !profile.referencePitch && !profile.registerDriftCurve && !profile.wireTension && !profile.stretchMultiplier && !profile.unisonFault && !profile.hammerFelt) {
+      return "Pristine: A440, no faults.";
+    }
+    const parts = [];
+    if (profile.referencePitch) {
+      const label = typeof profile.referencePitch === "object" ? `${profile.referencePitch.hz} Hz (custom)` : REFERENCE_PITCH_PRESETS[profile.referencePitch].label;
+      parts.push(`reference pitch: ${label}`);
+    }
+    if (profile.registerDriftCurve) parts.push(`register drift curve (${profile.registerDriftCurve.length} breakpoints)`);
+    if (profile.wireTension) {
+      parts.push(`wire bias ${profile.wireTension.biasCents > 0 ? "+" : ""}${profile.wireTension.biasCents}\xA2${profile.wireTension.wobbleDepthCents ? `, wobble \xB1${profile.wireTension.wobbleDepthCents}\xA2` : ""}`);
+    }
+    if (profile.stretchMultiplier !== void 0) parts.push(`stretch x${profile.stretchMultiplier}`);
+    if (profile.unisonFault?.missingStringCount) parts.push(`${profile.unisonFault.missingStringCount} missing string(s)`);
+    if (profile.unisonFault?.lostGripExtraCents) parts.push(`lost-grip string +${profile.unisonFault.lostGripExtraCents}\xA2`);
+    if (profile.hammerFelt?.missingFelt) parts.push("hammer felt missing");
+    return parts.length > 0 ? parts.join("; ") : "Pristine: A440, no faults.";
+  }
+  async function playWithProfile(profile, loadedSongGetter, label) {
+    try {
+      const ctx = getAudioContext2();
+      await ctx.resume();
+      stopActiveVoices(ctx);
+      const loadedSong = loadedSongGetter();
+      const trackIndex = currentTrackIndex(loadedSong);
+      const song = loadedSong && els().trackSelect.value !== "demo-phrase" ? loadedSong : makeDemoSong(trackIndex);
+      log2(`--- ${label}: ${profile ? describeProfile(profile) : "Pristine: A440, no faults."} ---`);
+      const voices = scheduleSong(ctx, song, {
+        profile: "gm",
+        tuningProfileByTrack: profile ? { [trackIndex]: profile } : void 0
+      });
+      activeVoices = voices;
+      log2(`  scheduled ${voices.length} voice(s) on track ${trackIndex}.`);
+    } catch (error) {
+      log2(`ERROR: ${error.message}`);
+      console.error(error);
+    }
+  }
+  function updateLiveLabels() {
+    const e = els();
+    e.wireBiasVal.textContent = `${Number(e.wireBias.value) > 0 ? "+" : ""}${e.wireBias.value}\xA2`;
+    e.wobbleDepthVal.textContent = `\xB1${e.wobbleDepth.value}\xA2`;
+    e.stretchVal.textContent = `x${Number(e.stretch.value).toFixed(2)}`;
+    e.lostGripVal.textContent = `+${e.lostGrip.value}\xA2`;
+    e.summary.textContent = describeProfile(buildProfileFromControls());
+  }
+  function refreshTuningDemoTrackList(loadedSong) {
+    const { trackSelect } = els();
+    trackSelect.innerHTML = "";
+    const demoOption = document.createElement("option");
+    demoOption.value = "demo-phrase";
+    demoOption.textContent = "Built-in demo phrase (no song loaded, or pick this to ignore the loaded one)";
+    trackSelect.appendChild(demoOption);
+    if (loadedSong) {
+      for (const summary of loadedSong.trackSummaries) {
+        if (!summary.hasPlayableNotes) continue;
+        const option = document.createElement("option");
+        option.value = String(summary.index);
+        option.textContent = `Track ${summary.index + 1}: ${summary.name || "(unnamed)"} (${summary.noteCount} notes)`;
+        trackSelect.appendChild(option);
+      }
+    }
+  }
+  function initTuningDemo(getLoadedSong) {
+    const e = els();
+    refreshTuningDemoTrackList(getLoadedSong());
+    e.presetSelect.addEventListener("change", () => {
+      const isCustom = e.presetSelect.value === "custom";
+      for (const control of [e.referenceSelect, e.driftSelect, e.wireBias, e.wobbleDepth, e.stretch, e.missingString, e.lostGrip, e.hammerFelt]) {
+        control.disabled = !isCustom;
+      }
+      updateLiveLabels();
+    });
+    for (const control of [e.wireBias, e.wobbleDepth, e.stretch, e.lostGrip, e.missingString, e.hammerFelt, e.driftSelect, e.referenceSelect]) {
+      control.addEventListener("input", updateLiveLabels);
+    }
+    e.playPristine.addEventListener("click", () => void playWithProfile(PRISTINE_TUNING_PROFILE, getLoadedSong, "A: Pristine"));
+    e.playFault.addEventListener("click", () => void playWithProfile(buildProfileFromControls(), getLoadedSong, "B: With fault profile"));
+    updateLiveLabels();
+    log2("Tuning-fault demo ready: pick a track/preset/sliders, then A/B with the two buttons.");
+  }
+
   // docs-src/main.ts
   var audioContext = null;
   var player = null;
@@ -5030,13 +5485,13 @@ Please report this to https://github.com/markedjs/marked.`;
   var currentSongLabel = "No song loaded";
   var scrubberDragging = false;
   var animationFrameHandle = null;
-  function log2(message) {
+  function log3(message) {
     const pane = document.getElementById("log");
     pane.textContent += message + "\n";
     pane.scrollTop = pane.scrollHeight;
     console.log("[midi-player demo]", message);
   }
-  function getAudioContext2() {
+  function getAudioContext3() {
     if (!audioContext) {
       audioContext = new AudioContext();
     }
@@ -5048,7 +5503,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const seconds = totalSeconds % 60;
     return `${minutes}:${seconds.toString().padStart(2, "0")}`;
   }
-  function els() {
+  function els2() {
     return {
       playPause: document.getElementById("btn-play-pause"),
       stop: document.getElementById("btn-transport-stop"),
@@ -5071,7 +5526,7 @@ Please report this to https://github.com/markedjs/marked.`;
     };
   }
   function renderTrackList(song) {
-    const { trackList } = els();
+    const { trackList } = els2();
     trackList.innerHTML = "";
     if (song.trackSummaries.length === 0) {
       trackList.innerHTML = '<p class="legend">No tracks in this song.</p>';
@@ -5121,7 +5576,7 @@ Please report this to https://github.com/markedjs/marked.`;
     return div.innerHTML;
   }
   function updatePlayPauseLabel() {
-    const { playPause } = els();
+    const { playPause } = els2();
     if (!player) {
       playPause.textContent = "\u25B6 Play";
       playPause.disabled = true;
@@ -5131,7 +5586,7 @@ Please report this to https://github.com/markedjs/marked.`;
     playPause.textContent = player.getState() === "playing" ? "\u23F8 Pause" : "\u25B6 Play";
   }
   function updateScrubberAndClock() {
-    const { scrubber, currentTime, totalTime } = els();
+    const { scrubber, currentTime, totalTime } = els2();
     if (!player) return;
     const ms2 = player.getCurrentTimeMs();
     if (!scrubberDragging) {
@@ -5157,10 +5612,10 @@ Please report this to https://github.com/markedjs/marked.`;
     }
     currentSong = song;
     currentSongLabel = label;
-    const ctx = getAudioContext2();
+    const ctx = getAudioContext3();
     player = createPlayer(ctx, song);
     player.onTimeUpdate(() => updateScrubberAndClock());
-    const { scrubber, nowPlayingTitle } = els();
+    const { scrubber, nowPlayingTitle } = els2();
     scrubber.min = "0";
     scrubber.max = String(Math.max(1, Math.round(song.duration * 1e3)));
     scrubber.value = "0";
@@ -5168,7 +5623,8 @@ Please report this to https://github.com/markedjs/marked.`;
     renderTrackList(song);
     updatePlayPauseLabel();
     updateScrubberAndClock();
-    log2(`Loaded "${label}": ${song.trackSummaries.length} track(s), ${song.events.length} note(s), ${song.duration.toFixed(1)}s.`);
+    refreshTuningDemoTrackList(song);
+    log3(`Loaded "${label}": ${song.trackSummaries.length} track(s), ${song.events.length} note(s), ${song.duration.toFixed(1)}s.`);
   }
   function ejectSong() {
     if (player) {
@@ -5178,7 +5634,7 @@ Please report this to https://github.com/markedjs/marked.`;
     }
     currentSong = null;
     currentSongLabel = "No song loaded";
-    const { scrubber, nowPlayingTitle, trackList, currentTime, totalTime } = els();
+    const { scrubber, nowPlayingTitle, trackList, currentTime, totalTime } = els2();
     scrubber.value = "0";
     scrubber.max = "1";
     nowPlayingTitle.textContent = currentSongLabel;
@@ -5186,11 +5642,11 @@ Please report this to https://github.com/markedjs/marked.`;
     currentTime.textContent = "0:00";
     totalTime.textContent = "0:00";
     updatePlayPauseLabel();
-    log2("Ejected. No song loaded.");
+    log3("Ejected. No song loaded.");
   }
   async function togglePlayPause() {
     if (!player) return;
-    const ctx = getAudioContext2();
+    const ctx = getAudioContext3();
     await ctx.resume();
     if (player.getState() === "playing") {
       player.pause();
@@ -5214,7 +5670,7 @@ Please report this to https://github.com/markedjs/marked.`;
     updateScrubberAndClock();
   }
   function wireTransport() {
-    const e = els();
+    const e = els2();
     e.playPause.addEventListener("click", () => void togglePlayPause());
     e.stop.addEventListener("click", handleStop);
     e.rewind.addEventListener("click", () => handleSeekBy(-1e4));
@@ -5230,7 +5686,7 @@ Please report this to https://github.com/markedjs/marked.`;
         loadSong(song, file.name);
         startAnimationLoop();
       } catch (error) {
-        log2(`ERROR loading "${file.name}": ${error.message}`);
+        log3(`ERROR loading "${file.name}": ${error.message}`);
       } finally {
         e.fileInput.value = "";
       }
@@ -5260,7 +5716,7 @@ Please report this to https://github.com/markedjs/marked.`;
     wireEq(e.eqMid, e.eqMidVal, () => player?.eq.mid ?? null);
     wireEq(e.eqHigh, e.eqHighVal, () => player?.eq.high ?? null);
   }
-  function makeNoteEvent2(overrides) {
+  function makeNoteEvent3(overrides) {
     return {
       trackIndex: 0,
       channel: 0,
@@ -5300,7 +5756,7 @@ Please report this to https://github.com/markedjs/marked.`;
   function buildTestPhraseEvents(program, baseNote) {
     const intervals = [0, 4, 7, 12];
     return intervals.map(
-      (interval, index) => makeNoteEvent2({ program, note: baseNote + interval, start: index * 0.45, duration: 0.4 })
+      (interval, index) => makeNoteEvent3({ program, note: baseNote + interval, start: index * 0.45, duration: 0.4 })
     );
   }
   async function playTestPhrase(program, label) {
@@ -5321,37 +5777,37 @@ Please report this to https://github.com/markedjs/marked.`;
         textMetadata: { copyright: [], text: [], instrument: [] },
         tempoMap: []
       };
-      log2(`--- Audition: ${label} (program ${program}) \u2014 low/mid/high test phrase ---`);
+      log3(`--- Audition: ${label} (program ${program}) \u2014 low/mid/high test phrase ---`);
       for (const event of events) {
         const assignment = resolvePlaybackAssignment(event, {}, "gm");
         if (assignment.mode === "wave") {
-          log2(`  note ${event.note} -> OSCILLATOR waveform=${assignment.waveform}, freq=${assignment.frequencyHz.toFixed(1)}Hz`);
+          log3(`  note ${event.note} -> OSCILLATOR waveform=${assignment.waveform}, freq=${assignment.frequencyHz.toFixed(1)}Hz`);
         }
       }
       loadSong(song, `[dev tool] ${label}`);
-      const ctx = getAudioContext2();
+      const ctx = getAudioContext3();
       await ctx.resume();
       player.play();
       startAnimationLoop();
     } catch (error) {
-      log2(`ERROR playing ${label}: ${error.message}`);
+      log3(`ERROR playing ${label}: ${error.message}`);
     }
   }
   async function playForgeSong(seed, genre) {
     try {
-      log2(`Generating midi-forge song: seed="${seed}" genre="${genre}" ...`);
+      log3(`Generating midi-forge song: seed="${seed}" genre="${genre}" ...`);
       const forgeSong = generateSong({ seed, genre });
       const midiBytes = songToMidiBytes(forgeSong);
       const parsed = parseMidiFile(midiBytes);
-      log2(`  midi-forge produced ${forgeSong.notes.length} notes; parsed back ${parsed.events.length} events.`);
+      log3(`  midi-forge produced ${forgeSong.notes.length} notes; parsed back ${parsed.events.length} events.`);
       loadSong(parsed, `midi-forge: ${genre} (seed "${seed}")`);
-      const ctx = getAudioContext2();
+      const ctx = getAudioContext3();
       await ctx.resume();
       player.play();
       startAnimationLoop();
-      log2(`  now playing via the real player transport (play/pause/seek/scrubber all active).`);
+      log3(`  now playing via the real player transport (play/pause/seek/scrubber all active).`);
     } catch (error) {
-      log2(`ERROR playing forge song: ${error.message}`);
+      log3(`ERROR playing forge song: ${error.message}`);
     }
   }
   function programName(program) {
@@ -5373,15 +5829,16 @@ Please report this to https://github.com/markedjs/marked.`;
     wireButton2("btn-forge-aerobics", () => playForgeSong("midi-player-demo-aerobics", "aerobics"));
   }
   function init() {
-    log2("Demo page loaded. Open a MIDI file, or use a developer test tool below to load a song, then use the transport controls.");
+    log3("Demo page loaded. Open a MIDI file, or use a developer test tool below to load a song, then use the transport controls.");
     ejectSong();
     wireTransport();
     wireDevTools();
     initPianoFamilyDemo();
     initPianoFamilyCharts();
+    initTuningDemo(() => currentSong);
     void initResearchPanel("research-panel", "./piano-acoustics-research.md");
     window.__midiPlayerDemoReady = true;
-    log2("All controls wired.");
+    log3("All controls wired.");
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);

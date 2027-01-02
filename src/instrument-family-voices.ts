@@ -32,8 +32,18 @@
  */
 import { isPercussionEvent } from './program-profiles.ts';
 import { extractSustainPedalEvents, schedulePianoVoice, type PedalEvent } from './piano-acoustic-voice.ts';
+import { HONKY_TONK_TUNING_PROFILE, type TuningProfile } from './tuning-profile.ts';
 import type { NoteEvent, ParsedSong, PlaybackAssignment, ProgramProfile, TrackSoundMap } from './types.ts';
 import type { AudioContextLike, ScheduledVoice } from './engine.ts';
+
+/** GM program 3, "Honky-tonk Piano" -- see `tuning-profile.ts`'s
+ * `HONKY_TONK_TUNING_PROFILE` docs for the research this encodes. Notes on
+ * this program get the honky-tonk wide-unison-detuning preset applied
+ * automatically, UNLESS the caller explicitly set a `tuningProfile` for
+ * this track (an explicit per-track profile always wins over the
+ * program-implied default, same precedence `TrackSoundMap` already has
+ * over the flat-oscillator fallback). */
+const HONKY_TONK_PROGRAM = 3;
 
 /** Per-`scheduleSong()`-call context a handler needs: the whole song (for
  * pulling its own controller data, e.g. CC64 pedal events, out of
@@ -44,6 +54,21 @@ export interface InstrumentFamilyVoiceContext {
   trackSoundMap: TrackSoundMap;
   profile: ProgramProfile;
   startAt: number;
+  /** Per-track player-level mistuning configuration (see
+   * `tuning-profile.ts`) -- keyed by `NoteEvent.trackIndex`. */
+  tuningProfileByTrack?: Record<number, TuningProfile>;
+}
+
+/** Resolves the tuning profile a note should actually play with: an
+ * explicit per-track profile always wins; otherwise GM program 3
+ * ("Honky-tonk Piano") gets the honky-tonk preset automatically (see
+ * `HONKY_TONK_TUNING_PROFILE`'s docs for why this is the right default
+ * rather than a separate voice); everything else is pristine/undefined. */
+function resolveTuningProfileForNote(event: NoteEvent, context: InstrumentFamilyVoiceContext): TuningProfile | undefined {
+  const explicit = context.tuningProfileByTrack?.[event.trackIndex];
+  if (explicit) return explicit;
+  if (event.program === HONKY_TONK_PROGRAM) return HONKY_TONK_TUNING_PROFILE;
+  return undefined;
 }
 
 /** One instrument family's voice model: an inclusive GM program range
@@ -99,7 +124,11 @@ export const pianoFamilyVoice: InstrumentFamilyVoiceHandler = {
       pedalEventsByChannel.set(event.channel, shiftedPedalEvents);
     }
 
-    const pianoVoice = schedulePianoVoice(audioContext, shiftedEvent, { pedalEvents: pedalEventsByChannel.get(event.channel) });
+    const tuningProfile = resolveTuningProfileForNote(event, context);
+    const pianoVoice = schedulePianoVoice(audioContext, shiftedEvent, {
+      pedalEvents: pedalEventsByChannel.get(event.channel),
+      tuningProfile,
+    });
 
     return {
       event,
