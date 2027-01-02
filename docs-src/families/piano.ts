@@ -188,6 +188,25 @@ async function playRegisterComparison(register: 'bass' | 'treble'): Promise<void
  * reproducing the *old* behavior on the *same* real MIDI file, not a
  * synthetic comparison tone. */
 async function playRealSong(path: string, label: string, oscillatorOnly: boolean): Promise<void> {
+  // AUTOPLAY-POLICY FIX: Chrome's autoplay policy unlocks an AudioContext
+  // based on transient user-activation that expires in real time and does
+  // NOT survive an `await` on network I/O -- it is not simply "call
+  // resume() somewhere in the click handler's call stack", it must be
+  // called SYNCHRONOUSLY, before the first `await`, while the click's
+  // activation is still live. The old code awaited `fetch()` (and
+  // `response.arrayBuffer()`) BEFORE ever touching the AudioContext, so by
+  // the time `playSong()`'s `ctx.resume()` finally ran, the gesture window
+  // had often already expired -- especially with a cold cache (slower
+  // fetch), which is exactly what real users hit and what a headless/
+  // automated browser's relaxed autoplay enforcement hides. Fix: grab the
+  // (possibly already-created) AudioContext and START the resume() call
+  // HERE, synchronously, as the very first thing this click handler does,
+  // before any `await`. We don't block on it yet (the promise is awaited
+  // below, after the async fetch/parse, right before scheduling notes) --
+  // what matters for Chrome's policy is that the *call* itself happens
+  // inside the still-live gesture, not that we've already awaited it.
+  const ctx = getAudioContext();
+  const resumePromise = ctx.resume();
   try {
     log(`Fetching ${path} ...`);
     const response = await fetch(path);
@@ -200,6 +219,11 @@ async function playRealSong(path: string, label: string, oscillatorOnly: boolean
       for (const track of song.trackSummaries) trackSoundMap[track.index] = 'wave:sine';
     }
 
+    // Make sure the gesture-synchronous resume() has actually landed
+    // before scheduling notes against the context (playSong() below also
+    // calls ctx.resume() itself, which is a harmless no-op once already
+    // running -- this await just guarantees we don't race it).
+    await resumePromise;
     await playSong(song, `${label}${oscillatorOnly ? ' [OLD: flat oscillator, forced]' : ' [NEW: additive piano timbre]'}`, trackSoundMap);
   } catch (error) {
     log(`ERROR loading/playing ${path}: ${(error as Error).message}`);
