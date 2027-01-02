@@ -28,7 +28,10 @@ export {
   saveTrackSoundMapper,
   loadTrackSoundMapper,
 } from './track-mapper.ts';
-export { scheduleSong } from './engine.ts';
+export { scheduleSong, createSongNoteScheduler } from './engine.ts';
+export type { ScheduleSongOptions } from './engine.ts';
+export { startSongScheduler, DEFAULT_LOOKAHEAD_SECONDS, DEFAULT_TICK_INTERVAL_MS } from './song-scheduler.ts';
+export type { SongScheduler, SongSchedulerOptions } from './song-scheduler.ts';
 export {
   pianoFamilyVoice,
   INSTRUMENT_FAMILY_VOICES,

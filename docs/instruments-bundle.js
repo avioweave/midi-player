@@ -235,6 +235,7 @@
   var SUSTAIN_PEDAL_CONTROLLER = 64;
   var PEDAL_DOWN_THRESHOLD = 64;
   var MIN_ATTACK_SECONDS = 5e-3;
+  var PIANO_VOICE_LEVEL = 0.16;
   var MAX_PEDAL_HANG_SECONDS = 20;
   function extractSustainPedalEvents(song, channel) {
     return song.infoEvents.filter(
@@ -325,7 +326,7 @@
     filter.Q.setValueAtTime(0.7, startTime);
     const gain = audioContext.createGain();
     const velocityGain = Math.max(0.08, Math.min(1, velocity / 110));
-    const peakGain = (0.06 + 0.16 * velocityGain) * (missingFelt ? MISSING_FELT_GAIN_MULTIPLIER : 1);
+    const peakGain = PIANO_VOICE_LEVEL * (0.06 + 0.16 * velocityGain) * (missingFelt ? MISSING_FELT_GAIN_MULTIPLIER : 1);
     gain.gain.setValueAtTime(1e-4, startTime);
     gain.gain.linearRampToValueAtTime(peakGain, startTime + 2e-3);
     gain.gain.exponentialRampToValueAtTime(1e-4, startTime + HAMMER_TRANSIENT_DURATION_SECONDS);
@@ -354,7 +355,7 @@
     filter.frequency.setValueAtTime(THUD_CUTOFF_HZ, startTime);
     filter.Q.setValueAtTime(0.9, startTime);
     const gain = audioContext.createGain();
-    const peakGain = 0.1 + 0.18 * velocityGain;
+    const peakGain = PIANO_VOICE_LEVEL * (0.1 + 0.18 * velocityGain);
     gain.gain.setValueAtTime(1e-4, startTime);
     gain.gain.linearRampToValueAtTime(peakGain, startTime + 4e-3);
     gain.gain.exponentialRampToValueAtTime(1e-4, startTime + THUD_DURATION_SECONDS);
@@ -374,15 +375,16 @@
     const tuningProfile = options.tuningProfile;
     const fundamentalHz = midiNoteToFrequencyHz(event.note) * referencePitchRatio(tuningProfile?.referencePitch);
     const brightness = velocityToBrightness(event.velocity);
-    const velocityGain = Math.max(0.08, Math.min(1, event.velocity / 110));
+    const velocityGain = PIANO_VOICE_LEVEL * Math.max(0.08, Math.min(1, event.velocity / 110));
     const effectiveInharmonicityCoefficient = registerProfile.inharmonicityCoefficient * (tuningProfile?.stretchMultiplier ?? 1);
     const biasCents = totalBiasCentsForNote(tuningProfile, event.note);
     const biasRatio = centsToRatio(biasCents);
     const hasWobble = wobbleAppliesFor(tuningProfile?.wireTension);
     const wobbleDepthCents = tuningProfile?.wireTension?.wobbleDepthCents ?? 0;
     const wobbleRateHz = tuningProfile?.wireTension?.wobbleRateHz ?? 4;
+    const destination = options.destination ?? audioContext.destination;
     const noteGain = audioContext.createGain();
-    noteGain.connect(audioContext.destination);
+    noteGain.connect(destination);
     const oscillators = [];
     const partialGainSum = registerProfile.partials.reduce((sum, partial) => sum + partial.gain, 0);
     for (const partial of registerProfile.partials) {
@@ -426,7 +428,7 @@
     noteGain.gain.exponentialRampToValueAtTime(1e-4, stopTime);
     const hammerTransient = scheduleHammerTransient(
       audioContext,
-      audioContext.destination,
+      destination,
       startTime,
       event.velocity,
       brightness,
@@ -463,7 +465,8 @@
       const tuningProfile = resolveTuningProfileForNote(event, context);
       const pianoVoice = schedulePianoVoice(audioContext, shiftedEvent, {
         pedalEvents: pedalEventsByChannel.get(event.channel),
-        tuningProfile
+        tuningProfile,
+        destination: context.destination
       });
       return {
         event,

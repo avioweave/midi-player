@@ -97,39 +97,52 @@ export interface ScheduledVoice {
   stopTime: number;
   assignment: ReturnType<typeof resolvePlaybackAssignment>;
   source: OscillatorNodeLike | null;
+  /** The flat-oscillator voice's own envelope gain node (absent for
+   * silent notes and for instrument-family voices, which expose their
+   * nodes through `pianoVoice`). */
+  gainNode?: GainNodeLike;
   pianoVoice?: ScheduledPianoVoice;
 }
 
 const MIN_ATTACK_SECONDS = 0.005;
 const MIN_RELEASE_SECONDS = 0.03;
 
+/** Options shared by `scheduleSong()` (everything at once) and
+ * `startSongScheduler()` (just-in-time; see `song-scheduler.ts`). */
+export interface ScheduleSongOptions {
+  trackSoundMap?: TrackSoundMap;
+  profile?: ProgramProfile;
+  startAt?: number;
+  /** Player-level piano mistuning configuration, per track index (see
+   * `tuning-profile.ts`) -- not stored in the MIDI file, purely a
+   * playback-time choice. Applies only to notes routed through the
+   * Piano family voice (`instrument-family-voices.ts`); ignored for
+   * every other program/family. */
+  tuningProfileByTrack?: Record<number, TuningProfile>;
+  /** Where every voice's output is connected. Defaults to
+   * `audioContext.destination`; pass your own node (a master gain, a
+   * limiter, an analyser...) to put a master bus between the voices and
+   * the speakers. */
+  destination?: AudioNodeLike;
+}
+
 /**
- * Schedules every note in a `ParsedSong` against a real (or mocked)
- * `AudioContext`, starting at `startAt` (defaults to `audioContext.currentTime`).
- * Returns the list of resolved+scheduled voices. This is the function the
- * midi-forge integration test exercises end-to-end: parse -> resolve ->
- * actually build and start Web Audio oscillator nodes for every note, with
- * no exceptions and no silently-dropped notes.
+ * Builds the per-note scheduling function both `scheduleSong()` and
+ * `startSongScheduler()` use, so the two can never drift apart: same
+ * assignment resolution, same instrument-family routing, same envelope.
+ * The returned function schedules exactly one note each time it's called
+ * and shares one per-family cache (e.g. the piano family's per-channel
+ * CC64 pedal timeline) across every call.
  */
-export function scheduleSong(
+export function createSongNoteScheduler(
   audioContext: AudioContextLike,
   song: ParsedSong,
-  options: {
-    trackSoundMap?: TrackSoundMap;
-    profile?: ProgramProfile;
-    startAt?: number;
-    /** Player-level piano mistuning configuration, per track index (see
-     * `tuning-profile.ts`) -- not stored in the MIDI file, purely a
-     * playback-time choice. Applies only to notes routed through the
-     * Piano family voice (`instrument-family-voices.ts`); ignored for
-     * every other program/family. */
-    tuningProfileByTrack?: Record<number, TuningProfile>;
-  } = {}
-): ScheduledVoice[] {
+  options: ScheduleSongOptions = {}
+): { startAt: number; scheduleNote(event: NoteEvent): ScheduledVoice } {
   const trackSoundMap = options.trackSoundMap ?? {};
   const profile = options.profile ?? 'gm';
   const startAt = options.startAt ?? audioContext.currentTime;
-  const voices: ScheduledVoice[] = [];
+  const destination = options.destination ?? audioContext.destination;
 
   // Shared across every note in this call: the per-family cache (see
   // `instrument-family-voices.ts` -- e.g. the Piano family memoizes each
@@ -141,39 +154,36 @@ export function scheduleSong(
     profile,
     startAt,
     tuningProfileByTrack: options.tuningProfileByTrack,
+    destination,
   };
   const familyCache = new Map<string, unknown>();
 
-  for (const event of song.events) {
+  function scheduleNote(event: NoteEvent): ScheduledVoice {
     const assignment = resolvePlaybackAssignment(event, trackSoundMap, profile);
-    // Clamp to `audioContext.currentTime`: `scheduleSong()` builds every
-    // note's Web Audio graph synchronously in this one loop, and for a
-    // long/dense song (especially through the piano family's heavier
-    // per-note voice) that loop's own real wall-clock cost can push past
-    // a note's originally-intended absolute time before its turn comes
-    // up. Deriving `stopAt` from the clamped `when` (not the stale,
-    // possibly-already-past `startAt + event.start`) keeps the note's
-    // full intended duration instead of letting Web Audio's past-time
-    // clamping collapse both start and stop onto the same instant -- see
-    // the matching comment in `piano-acoustic-voice.ts`'s
-    // `schedulePianoVoice()` for the full root-cause explanation.
+    // Clamp to `audioContext.currentTime`: a caller may build many notes'
+    // Web Audio graphs synchronously in one loop, and that loop's own real
+    // wall-clock cost can push past a note's originally-intended absolute
+    // time before its turn comes up. Deriving `stopAt` from the clamped
+    // `when` (not the stale, possibly-already-past `startAt + event.start`)
+    // keeps the note's full intended duration instead of letting Web
+    // Audio's past-time clamping collapse both start and stop onto the
+    // same instant -- see the matching comment in
+    // `piano-acoustic-voice.ts`'s `schedulePianoVoice()`.
     const when = Math.max(startAt + event.start, audioContext.currentTime);
     const stopAt = when + Math.max(0.04, event.duration);
 
     if (assignment.mode === 'silent') {
-      voices.push({ event, startTime: when, stopTime: stopAt, assignment, source: null });
-      continue;
+      return { event, startTime: when, stopTime: stopAt, assignment, source: null };
     }
 
     const familyVoice = resolveInstrumentFamilyVoice(event, trackSoundMap, profile);
     if (familyVoice) {
       const shiftedEvent: NoteEvent = { ...event, start: event.start + startAt };
-      voices.push(familyVoice.schedule(audioContext, event, shiftedEvent, assignment, familyContext, familyCache));
-      continue;
+      return familyVoice.schedule(audioContext, event, shiftedEvent, assignment, familyContext, familyCache);
     }
 
     const gainNode = audioContext.createGain();
-    gainNode.connect(audioContext.destination);
+    gainNode.connect(destination);
 
     const oscillator = audioContext.createOscillator();
     oscillator.type = assignment.waveform;
@@ -195,8 +205,37 @@ export function scheduleSong(
     oscillator.start(when);
     oscillator.stop(stopAt + 0.02);
 
-    voices.push({ event, startTime: when, stopTime: stopAt, assignment, source: oscillator });
+    return { event, startTime: when, stopTime: stopAt, assignment, source: oscillator, gainNode };
   }
 
-  return voices;
+  return { startAt, scheduleNote };
+}
+
+/**
+ * Schedules every note in a `ParsedSong` against a real (or mocked)
+ * `AudioContext`, starting at `startAt` (defaults to `audioContext.currentTime`).
+ * Returns the list of resolved+scheduled voices. This is the function the
+ * midi-forge integration test exercises end-to-end: parse -> resolve ->
+ * actually build and start Web Audio oscillator nodes for every note, with
+ * no exceptions and no silently-dropped notes.
+ *
+ * IMPORTANT -- use this for short material and offline rendering only.
+ * It builds the whole song's audio graph up front, and a real-time
+ * `AudioContext` has to visit every connected node on every 128-frame
+ * render quantum, including the ones that won't make a sound for minutes.
+ * That cost grows with the number of notes in the song, not with how many
+ * are sounding: measured in Chromium, a 2655-note piano piece (about
+ * 33,000 nodes) rendered at under a tenth of real time, which is heard as
+ * a blip followed by silence while `state` still reads `'running'`. For
+ * real-time playback of a whole song use `startSongScheduler()`
+ * (`song-scheduler.ts`), which keeps only the next few seconds of notes in
+ * the graph.
+ */
+export function scheduleSong(
+  audioContext: AudioContextLike,
+  song: ParsedSong,
+  options: ScheduleSongOptions = {}
+): ScheduledVoice[] {
+  const { scheduleNote } = createSongNoteScheduler(audioContext, song, options);
+  return song.events.map((event) => scheduleNote(event));
 }

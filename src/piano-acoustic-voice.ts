@@ -45,6 +45,22 @@ const SUSTAIN_PEDAL_CONTROLLER = 64;
 const PEDAL_DOWN_THRESHOLD = 64;
 
 const MIN_ATTACK_SECONDS = 0.005;
+/**
+ * Output level of one full-velocity piano note, as a fraction of full
+ * scale. A piano is polyphonic and its notes ring on through their decay,
+ * so many voices always overlap; at the earlier level of 1.0 per note the
+ * summed output of the two demo pieces peaked at 5.21 (Evening Star March)
+ * and 4.99 (El Dorado Polka) -- measured by rendering each whole piece
+ * through Chromium's `OfflineAudioContext` -- which the destination
+ * hard-clips (8.2% and 6.2% of all samples were over full scale). 0.16
+ * brings those peaks to about 0.83 and 0.80, and puts the piano's loudness
+ * in line with the flat-oscillator voices (`WAVEFORM_DEFS`, 0.15-0.24 per
+ * note). Applied to the note envelope and the hammer transient alike, so
+ * the balance between them is unchanged. A denser piece than these can
+ * still exceed full scale; route through `destination` to add a master
+ * gain or limiter if you need a guarantee.
+ */
+export const PIANO_VOICE_LEVEL = 0.16;
 /** Safety cap so a song that never sends a pedal-up before it ends still
  * stops cleanly instead of scheduling an oscillator to run forever. */
 const MAX_PEDAL_HANG_SECONDS = 20;
@@ -307,7 +323,7 @@ function scheduleHammerTransient(
   // scaled by velocity directly (0.08..1, same clamp shape as the note's
   // overall velocityGain) so pp strikes barely click and ff strikes snap.
   const velocityGain = Math.max(0.08, Math.min(1, velocity / 110));
-  const peakGain = (0.06 + 0.16 * velocityGain) * (missingFelt ? MISSING_FELT_GAIN_MULTIPLIER : 1);
+  const peakGain = PIANO_VOICE_LEVEL * (0.06 + 0.16 * velocityGain) * (missingFelt ? MISSING_FELT_GAIN_MULTIPLIER : 1);
   gain.gain.setValueAtTime(0.0001, startTime);
   gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.002);
   gain.gain.exponentialRampToValueAtTime(0.0001, startTime + HAMMER_TRANSIENT_DURATION_SECONDS);
@@ -350,7 +366,7 @@ function scheduleHammerThud(audioContext: AudioContextLike, destination: AudioNo
   filter.Q.setValueAtTime(0.9, startTime);
 
   const gain = audioContext.createGain();
-  const peakGain = 0.1 + 0.18 * velocityGain;
+  const peakGain = PIANO_VOICE_LEVEL * (0.1 + 0.18 * velocityGain);
   gain.gain.setValueAtTime(0.0001, startTime);
   gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.004);
   gain.gain.exponentialRampToValueAtTime(0.0001, startTime + THUD_DURATION_SECONDS);
@@ -376,6 +392,9 @@ export interface SchedulePianoVoiceOptions {
    * composes with (never replaces) the register profile's own physical
    * inharmonicity/unison-string model above. */
   tuningProfile?: TuningProfile;
+  /** Where the note's output (partials and hammer transient) is connected.
+   * Defaults to `audioContext.destination`. */
+  destination?: AudioNodeLike;
 }
 
 /**
@@ -427,7 +446,7 @@ export function schedulePianoVoice(
   // still apply independently.
   const fundamentalHz = midiNoteToFrequencyHz(event.note) * referencePitchRatio(tuningProfile?.referencePitch);
   const brightness = velocityToBrightness(event.velocity);
-  const velocityGain = Math.max(0.08, Math.min(1, event.velocity / 110));
+  const velocityGain = PIANO_VOICE_LEVEL * Math.max(0.08, Math.min(1, event.velocity / 110));
 
   // Stretched-octave exaggeration (section 3 of tuning-profile.ts):
   // multiplies the SAME Fletcher `inharmonicityCoefficient` the register
@@ -447,8 +466,9 @@ export function schedulePianoVoice(
   const wobbleDepthCents = tuningProfile?.wireTension?.wobbleDepthCents ?? 0;
   const wobbleRateHz = tuningProfile?.wireTension?.wobbleRateHz ?? 4;
 
+  const destination = options.destination ?? audioContext.destination;
   const noteGain = audioContext.createGain();
-  noteGain.connect(audioContext.destination);
+  noteGain.connect(destination);
 
   const oscillators: PianoVoiceOscillator[] = [];
 
@@ -535,7 +555,7 @@ export function schedulePianoVoice(
 
   const hammerTransient = scheduleHammerTransient(
     audioContext,
-    audioContext.destination,
+    destination,
     startTime,
     event.velocity,
     brightness,
@@ -559,6 +579,9 @@ export interface SchedulePianoSongOptions {
   /** Fallback tuning profile for any track not present in
    * `tuningProfileByTrack`. */
   tuningProfileDefault?: TuningProfile;
+  /** Where every note's output is connected; `audioContext.destination`
+   * when omitted. */
+  destination?: AudioNodeLike;
 }
 
 /**
@@ -587,7 +610,7 @@ export function schedulePianoSong(
     const shiftedEvent: NoteEvent = { ...event, start: event.start + startAt };
     const tuningProfile = options.tuningProfileByTrack?.[event.trackIndex] ?? options.tuningProfileDefault;
     voices.push(
-      schedulePianoVoice(audioContext, shiftedEvent, { pedalEvents: pedalEventsByChannel.get(event.channel), tuningProfile })
+      schedulePianoVoice(audioContext, shiftedEvent, { pedalEvents: pedalEventsByChannel.get(event.channel), tuningProfile, destination: options.destination })
     );
   }
   return voices;

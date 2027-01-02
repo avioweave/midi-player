@@ -7,15 +7,15 @@
  * loaded in the main player, or a built-in demo phrase if nothing's
  * loaded), choose a named fault preset or hand-tune individual sliders,
  * and A/B it against the pristine (A440, no faults) rendering of the
- * exact same notes -- both played through the real `scheduleSong()` /
+ * exact same notes -- both played through the real `startSongScheduler()` /
  * `schedulePianoVoice()` path against a real `AudioContext`, not a
  * pre-rendered audio file.
  */
 import {
-  scheduleSong,
+  startSongScheduler,
   type NoteEvent,
   type ParsedSong,
-  type ScheduledVoice,
+  type SongScheduler,
   type TuningProfile,
   type RegisterDriftPoint,
   type ReferencePitchPresetName,
@@ -44,32 +44,8 @@ function getAudioContext(): AudioContext {
   return sharedAudioContext;
 }
 
-let activeVoices: ScheduledVoice[] = [];
-function stopActiveVoices(ctx: AudioContext): void {
-  const now = ctx.currentTime;
-  for (const voice of activeVoices) {
-    try {
-      voice.source?.stop(now);
-    } catch {
-      /* already stopped */
-    }
-    if (voice.pianoVoice) {
-      for (const partial of voice.pianoVoice.oscillators) {
-        try {
-          partial.oscillator.stop(now + 0.02);
-        } catch {
-          /* already stopped */
-        }
-      }
-      try {
-        voice.pianoVoice.hammerTransient?.noiseSource.stop(now);
-      } catch {
-        /* already stopped */
-      }
-    }
-  }
-  activeVoices = [];
-}
+/** Whatever the last A/B click started; stopped before the next one. */
+let activeScheduler: SongScheduler | null = null;
 
 function makeNoteEvent(overrides: Partial<NoteEvent>): NoteEvent {
   return {
@@ -212,19 +188,21 @@ async function playWithProfile(profile: TuningProfile | undefined, loadedSongGet
   try {
     const ctx = getAudioContext();
     await ctx.resume();
-    stopActiveVoices(ctx);
+    activeScheduler?.stop();
 
     const loadedSong = loadedSongGetter();
     const trackIndex = currentTrackIndex(loadedSong);
     const song = loadedSong && els().trackSelect.value !== 'demo-phrase' ? loadedSong : makeDemoSong(trackIndex);
 
     log(`--- ${label}: ${profile ? describeProfile(profile) : 'Pristine: A440, no faults.'} ---`);
-    const voices = scheduleSong(ctx as any, song, {
+    // Just-in-time scheduling, not `scheduleSong()`: a loaded song can be
+    // thousands of notes, and building them all up front overloads the
+    // real-time audio thread (see `src/song-scheduler.ts`).
+    activeScheduler = startSongScheduler(ctx as any, song, {
       profile: 'gm',
       tuningProfileByTrack: profile ? { [trackIndex]: profile } : undefined,
     });
-    activeVoices = voices;
-    log(`  scheduled ${voices.length} voice(s) on track ${trackIndex}.`);
+    log(`  scheduling ${activeScheduler.totalNoteCount} voice(s) on track ${trackIndex}.`);
   } catch (error) {
     log(`ERROR: ${(error as Error).message}`);
     console.error(error);

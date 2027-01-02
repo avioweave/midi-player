@@ -79,7 +79,33 @@ player.eq.mid.setGainDb(-6);
 ```
 
 `scheduleSong(audioContext, song, options)` (fire-and-forget, no transport control) is still
-exported unchanged for existing callers — `createPlayer()` is additive, not a breaking replacement.
+exported for existing callers — `createPlayer()` is additive, not a breaking replacement.
+
+### Playing a whole song in real time: use `startSongScheduler()`
+
+`scheduleSong()` builds the audio graph for every note in the song before the first one sounds. That
+is fine for a few notes or for an `OfflineAudioContext` render, but a real-time `AudioContext` visits
+every connected node on every render quantum whether it has started or not, so the cost follows the
+size of the song rather than what is audible. Evening Star March through the piano voice is about
+33,000 nodes; Chromium rendered it at 0.09x real time, which is heard as a blip and then silence
+while `audioContext.state` still reads `'running'`.
+
+```ts
+import { parseMidiFile, startSongScheduler } from '@avioweave/midi-player';
+
+const scheduler = startSongScheduler(audioContext, song, { profile: 'gm' });
+// ...later
+scheduler.stop(); // fades out what is sounding; nothing further is scheduled
+```
+
+`startSongScheduler()` takes the same options as `scheduleSong()` and produces the same notes with the
+same timing, but creates each note only about 3 seconds before it is due (`lookaheadSeconds`) and
+disconnects it once it has finished. The same piece then peaks at 89 live voices and renders at about
+3.5-4x real time on the same machine. `createPlayer()` still schedules everything up front (with the
+much lighter flat-oscillator voice); moving it onto the scheduler is open follow-up work.
+
+`scripts/browser-probes/` holds the two Chromium probes these figures came from (an
+`OfflineAudioContext` render, and a real-time run that compares the audio clock with the wall clock).
 
 It plays [MIDI Forge](https://github.com/avioweave/midi-forge)'s output directly — midi-forge's
 `songToMidiBytes()` feeds straight into this package's `parseMidiFile()` / `createPlayer()` /
@@ -94,7 +120,8 @@ It plays [MIDI Forge](https://github.com/avioweave/midi-forge)'s output directly
 | `src/pitch.ts` | Pure pitch-shift math (semitones -> playback rate, note -> Hz, pitch-bend -> semitones) — general-purpose utility; the engine computes oscillator frequency directly. | `tests/pitch.test.ts` |
 | `src/sample-bank.ts` | Oscillator/drum-voice data + `resolvePlaybackAssignment()` (what plays a given note: always a synthesized oscillator voice). | `tests/sample-bank.test.ts` + integration test |
 | `src/track-mapper.ts` | Track Sound Mapper suggestion heuristics + save/load. | `tests/track-mapper.test.ts` |
-| `src/engine.ts` | Thin Web Audio runtime layer (`scheduleSong`) — the only file that touches `AudioContext`; builds/starts oscillator nodes only. Kept unchanged for backward compatibility. | `tests/midi-forge-integration.test.ts` |
+| `src/engine.ts` | Thin Web Audio runtime layer (`scheduleSong`) — the only file that touches `AudioContext`; builds/starts oscillator nodes only. Schedules the whole song at once: for short material and offline rendering. | `tests/midi-forge-integration.test.ts` |
+| `src/song-scheduler.ts` | Just-in-time scheduling for real-time playback (`startSongScheduler`): keeps only the next few seconds of notes in the audio graph and releases finished voices, so the graph is bounded by how dense the music is, not how long the song is. | `tests/song-scheduler.test.ts` |
 | `src/player.ts` | Transport-control player (`createPlayer`): play/pause/resume/stop/seek, per-track volume, a real 3-band EQ (`BiquadFilterNode` chain) in the signal path. Additive, built on the same note-scheduling model as `engine.ts`. | `tests/player.test.ts` |
 
 Splitting resolution logic (`sample-bank.ts`, `pitch.ts`, `program-profiles.ts`, `track-mapper.ts`,

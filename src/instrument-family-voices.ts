@@ -34,7 +34,7 @@ import { isPercussionEvent } from './program-profiles.ts';
 import { extractSustainPedalEvents, schedulePianoVoice, type PedalEvent } from './piano-acoustic-voice.ts';
 import { HONKY_TONK_TUNING_PROFILE, type TuningProfile } from './tuning-profile.ts';
 import type { NoteEvent, ParsedSong, PlaybackAssignment, ProgramProfile, TrackSoundMap } from './types.ts';
-import type { AudioContextLike, ScheduledVoice } from './engine.ts';
+import type { AudioContextLike, AudioNodeLike, ScheduledVoice } from './engine.ts';
 
 /** GM program 3, "Honky-tonk Piano" -- see `tuning-profile.ts`'s
  * `HONKY_TONK_TUNING_PROFILE` docs for the research this encodes. Notes on
@@ -57,6 +57,8 @@ export interface InstrumentFamilyVoiceContext {
   /** Per-track player-level mistuning configuration (see
    * `tuning-profile.ts`) -- keyed by `NoteEvent.trackIndex`. */
   tuningProfileByTrack?: Record<number, TuningProfile>;
+  /** Where the voice's output goes; `audioContext.destination` when omitted. */
+  destination?: AudioNodeLike;
 }
 
 /** Resolves the tuning profile a note should actually play with: an
@@ -128,6 +130,7 @@ export const pianoFamilyVoice: InstrumentFamilyVoiceHandler = {
     const pianoVoice = schedulePianoVoice(audioContext, shiftedEvent, {
       pedalEvents: pedalEventsByChannel.get(event.channel),
       tuningProfile,
+      destination: context.destination,
     });
 
     return {

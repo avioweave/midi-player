@@ -6,16 +6,16 @@
  * later, once those get their own synthesis models) -- see
  * `src/instrument-family-voices.ts` for the matching registry on the
  * engine side. Everything below calls the real public API
- * (`scheduleSong()`, `parseMidiFile()`) against a real `AudioContext`;
+ * (`startSongScheduler()`, `parseMidiFile()`) against a real `AudioContext`;
  * there is no mock here, unlike the test suite.
  */
 import {
   parseMidiFile,
-  scheduleSong,
+  startSongScheduler,
   getPianoRegisterProfile,
   type NoteEvent,
   type ParsedSong,
-  type ScheduledVoice,
+  type SongScheduler,
   type TrackSoundMap,
 } from '../../src/index.ts';
 
@@ -69,69 +69,13 @@ function getAudioContext(): AudioContext {
   return sharedAudioContext;
 }
 
-/** Every voice the LAST `playSong()` call scheduled, so the next call can
- * stop them first (see `stopActiveDemoVoices()` below). Root cause of the
- * reported "sustain pedal keeps layering" bug: each isolated-effect button
- * (pedal up/down, velocity, register, ...) called `scheduleSong()` again
- * on the SAME shared `AudioContext` with no idea any previous demo note
- * was still ringing -- clicking one of these buttons repeatedly (the
- * pedal-down button most audibly, since its note can hang for up to
- * `MAX_PEDAL_HANG_SECONDS`) stacked a brand new, independently-sustaining
- * voice on top of every still-playing one from earlier clicks instead of
- * replacing it, so the effect appeared to "layer"/extend indefinitely. */
-let activeDemoVoices: ScheduledVoice[] = [];
-
-/** Immediately silences every voice the last `playSong()` call scheduled
- * -- oscillators for the flat-oscillator fallback, and every partial
- * oscillator plus the hammer-transient noise source for a piano-family
- * voice -- before the next one is scheduled, so replaying an effect (or
- * clicking a different one) always starts from a clean, silent state
- * instead of stacking onto whatever was already ringing. */
-function stopActiveDemoVoices(ctx: AudioContext): void {
-  const now = ctx.currentTime;
-  const FADE_SECONDS = 0.015; // short click-free fade instead of an abrupt cut
-  for (const voice of activeDemoVoices) {
-    try {
-      voice.source?.stop(now);
-    } catch {
-      // Already stopped/ended naturally -- nothing left to silence.
-    }
-    if (voice.pianoVoice) {
-      try {
-        // Ramp the note's own gain down first so cutting it off early
-        // doesn't produce an audible click -- `cancelScheduledValues` clears
-        // whatever release/decay curve was already scheduled so this fade
-        // is the one that actually wins.
-        const gainParam = voice.pianoVoice.noteGain.gain as unknown as {
-          cancelScheduledValues?(time: number): unknown;
-          setValueAtTime(value: number, time: number): unknown;
-          linearRampToValueAtTime(value: number, time: number): unknown;
-        };
-        gainParam.cancelScheduledValues?.(now);
-        gainParam.setValueAtTime(gainParam.value as unknown as number, now);
-        gainParam.linearRampToValueAtTime(0.0001, now + FADE_SECONDS);
-      } catch {
-        // Mock/test contexts may not implement cancelScheduledValues --
-        // the stop() calls below still silence the note either way.
-      }
-      for (const partial of voice.pianoVoice.oscillators) {
-        try {
-          partial.oscillator.stop(now + FADE_SECONDS);
-        } catch {
-          // Already stopped/ended naturally.
-        }
-      }
-      try {
-        voice.pianoVoice.hammerTransient?.noiseSource.stop(now);
-      } catch {
-        // Already stopped/ended naturally (the hammer click is short-lived
-        // and very likely already finished on its own by the time a new
-        // effect gets triggered).
-      }
-    }
-  }
-  activeDemoVoices = [];
-}
+/** The scheduler driving whatever the LAST `playSong()` call started, so
+ * the next call can stop it first. Without this, each button click stacked
+ * a new, independently-sustaining set of voices on top of the ones still
+ * ringing from earlier clicks (most audibly the pedal-down button, whose
+ * note can hang for up to `MAX_PEDAL_HANG_SECONDS`). `stop()` fades out
+ * everything still sounding and schedules nothing further. */
+let activeScheduler: SongScheduler | null = null;
 
 function makeNoteEvent(overrides: Partial<NoteEvent>): NoteEvent {
   return {
@@ -197,18 +141,27 @@ function resumeWithTimeout(ctx: AudioContext, timeoutMs = 400): Promise<void> {
 async function playSong(song: ParsedSong, label: string, trackSoundMap: TrackSoundMap = {}): Promise<void> {
   const ctx = getAudioContext();
   await resumeWithTimeout(ctx);
-  // Silence whatever the previous isolated-effect click scheduled before
-  // scheduling this one -- otherwise repeated clicks (the sustain-pedal
-  // buttons most audibly, since a held-pedal note can ring for up to
-  // `MAX_PEDAL_HANG_SECONDS`) stack a fresh voice on top of every
-  // still-ringing one instead of replacing it. See `activeDemoVoices`'s
-  // own doc comment for the full root-cause explanation.
-  stopActiveDemoVoices(ctx);
+  // Silence whatever the previous click started before starting this one.
+  activeScheduler?.stop();
   log(`--- Playing: ${label} ---`);
-  const voices = scheduleSong(ctx as any, song, { profile: 'gm', trackSoundMap });
-  activeDemoVoices = voices;
-  const pianoVoiceCount = voices.filter((v) => v.pianoVoice).length;
-  log(`  scheduled ${voices.length} voice(s), ${pianoVoiceCount} through the additive piano-timbre voice.`);
+  // NOT `scheduleSong()`: that builds every note of the song up front, and
+  // a real-time AudioContext pays for every connected node on every render
+  // quantum whether it has started or not. For Evening Star March that was
+  // about 33,000 nodes and the audio thread ran at under a tenth of real
+  // time -- the "blip, then silence" bug (`currentTime` crawling while
+  // `state` stayed 'running'). The scheduler creates each note only a few
+  // seconds before it's due and releases it when it has finished.
+  const scheduler = startSongScheduler(ctx as any, song, {
+    profile: 'gm',
+    trackSoundMap,
+    onEnded: () => log(`  finished: ${label}`),
+  });
+  activeScheduler = scheduler;
+  const pianoVoiceCount = scheduler.getActiveVoices().filter((v) => v.pianoVoice).length;
+  log(
+    `  scheduling ${scheduler.totalNoteCount} voice(s) just-in-time: ${scheduler.getScheduledNoteCount()} queued for the first few seconds ` +
+      `(${pianoVoiceCount} through the additive piano-timbre voice), the rest as playback reaches them.`
+  );
 }
 
 /** Effect 1: the same note held, with and without the sustain pedal down

@@ -931,6 +931,7 @@
   var SUSTAIN_PEDAL_CONTROLLER = 64;
   var PEDAL_DOWN_THRESHOLD = 64;
   var MIN_ATTACK_SECONDS = 5e-3;
+  var PIANO_VOICE_LEVEL = 0.16;
   var MAX_PEDAL_HANG_SECONDS = 20;
   function extractSustainPedalEvents(song, channel) {
     return song.infoEvents.filter(
@@ -1021,7 +1022,7 @@
     filter.Q.setValueAtTime(0.7, startTime);
     const gain = audioContext2.createGain();
     const velocityGain = Math.max(0.08, Math.min(1, velocity / 110));
-    const peakGain = (0.06 + 0.16 * velocityGain) * (missingFelt ? MISSING_FELT_GAIN_MULTIPLIER : 1);
+    const peakGain = PIANO_VOICE_LEVEL * (0.06 + 0.16 * velocityGain) * (missingFelt ? MISSING_FELT_GAIN_MULTIPLIER : 1);
     gain.gain.setValueAtTime(1e-4, startTime);
     gain.gain.linearRampToValueAtTime(peakGain, startTime + 2e-3);
     gain.gain.exponentialRampToValueAtTime(1e-4, startTime + HAMMER_TRANSIENT_DURATION_SECONDS);
@@ -1050,7 +1051,7 @@
     filter.frequency.setValueAtTime(THUD_CUTOFF_HZ, startTime);
     filter.Q.setValueAtTime(0.9, startTime);
     const gain = audioContext2.createGain();
-    const peakGain = 0.1 + 0.18 * velocityGain;
+    const peakGain = PIANO_VOICE_LEVEL * (0.1 + 0.18 * velocityGain);
     gain.gain.setValueAtTime(1e-4, startTime);
     gain.gain.linearRampToValueAtTime(peakGain, startTime + 4e-3);
     gain.gain.exponentialRampToValueAtTime(1e-4, startTime + THUD_DURATION_SECONDS);
@@ -1070,15 +1071,16 @@
     const tuningProfile = options.tuningProfile;
     const fundamentalHz = midiNoteToFrequencyHz(event.note) * referencePitchRatio(tuningProfile?.referencePitch);
     const brightness = velocityToBrightness(event.velocity);
-    const velocityGain = Math.max(0.08, Math.min(1, event.velocity / 110));
+    const velocityGain = PIANO_VOICE_LEVEL * Math.max(0.08, Math.min(1, event.velocity / 110));
     const effectiveInharmonicityCoefficient = registerProfile.inharmonicityCoefficient * (tuningProfile?.stretchMultiplier ?? 1);
     const biasCents = totalBiasCentsForNote(tuningProfile, event.note);
     const biasRatio = centsToRatio(biasCents);
     const hasWobble = wobbleAppliesFor(tuningProfile?.wireTension);
     const wobbleDepthCents = tuningProfile?.wireTension?.wobbleDepthCents ?? 0;
     const wobbleRateHz = tuningProfile?.wireTension?.wobbleRateHz ?? 4;
+    const destination = options.destination ?? audioContext2.destination;
     const noteGain = audioContext2.createGain();
-    noteGain.connect(audioContext2.destination);
+    noteGain.connect(destination);
     const oscillators = [];
     const partialGainSum = registerProfile.partials.reduce((sum, partial) => sum + partial.gain, 0);
     for (const partial of registerProfile.partials) {
@@ -1122,7 +1124,7 @@
     noteGain.gain.exponentialRampToValueAtTime(1e-4, stopTime);
     const hammerTransient = scheduleHammerTransient(
       audioContext2,
-      audioContext2.destination,
+      destination,
       startTime,
       event.velocity,
       brightness,
@@ -1159,7 +1161,8 @@
       const tuningProfile = resolveTuningProfileForNote(event, context);
       const pianoVoice = schedulePianoVoice(audioContext2, shiftedEvent, {
         pedalEvents: pedalEventsByChannel.get(event.channel),
-        tuningProfile
+        tuningProfile,
+        destination: context.destination
       });
       return {
         event,
@@ -1181,35 +1184,34 @@
   // src/engine.ts
   var MIN_ATTACK_SECONDS2 = 5e-3;
   var MIN_RELEASE_SECONDS = 0.03;
-  function scheduleSong(audioContext2, song, options = {}) {
+  function createSongNoteScheduler(audioContext2, song, options = {}) {
     const trackSoundMap = options.trackSoundMap ?? {};
     const profile = options.profile ?? "gm";
     const startAt = options.startAt ?? audioContext2.currentTime;
-    const voices = [];
+    const destination = options.destination ?? audioContext2.destination;
     const familyContext = {
       song,
       trackSoundMap,
       profile,
       startAt,
-      tuningProfileByTrack: options.tuningProfileByTrack
+      tuningProfileByTrack: options.tuningProfileByTrack,
+      destination
     };
     const familyCache = /* @__PURE__ */ new Map();
-    for (const event of song.events) {
+    function scheduleNote(event) {
       const assignment = resolvePlaybackAssignment(event, trackSoundMap, profile);
       const when = Math.max(startAt + event.start, audioContext2.currentTime);
       const stopAt = when + Math.max(0.04, event.duration);
       if (assignment.mode === "silent") {
-        voices.push({ event, startTime: when, stopTime: stopAt, assignment, source: null });
-        continue;
+        return { event, startTime: when, stopTime: stopAt, assignment, source: null };
       }
       const familyVoice = resolveInstrumentFamilyVoice(event, trackSoundMap, profile);
       if (familyVoice) {
         const shiftedEvent = { ...event, start: event.start + startAt };
-        voices.push(familyVoice.schedule(audioContext2, event, shiftedEvent, assignment, familyContext, familyCache));
-        continue;
+        return familyVoice.schedule(audioContext2, event, shiftedEvent, assignment, familyContext, familyCache);
       }
       const gainNode = audioContext2.createGain();
-      gainNode.connect(audioContext2.destination);
+      gainNode.connect(destination);
       const oscillator = audioContext2.createOscillator();
       oscillator.type = assignment.waveform;
       oscillator.frequency.setValueAtTime(assignment.frequencyHz, when);
@@ -1226,9 +1228,140 @@
       gainNode.gain.exponentialRampToValueAtTime(1e-4, stopAt);
       oscillator.start(when);
       oscillator.stop(stopAt + 0.02);
-      voices.push({ event, startTime: when, stopTime: stopAt, assignment, source: oscillator });
+      return { event, startTime: when, stopTime: stopAt, assignment, source: oscillator, gainNode };
     }
-    return voices;
+    return { startAt, scheduleNote };
+  }
+
+  // src/song-scheduler.ts
+  var DEFAULT_LOOKAHEAD_SECONDS = 3;
+  var DEFAULT_TICK_INTERVAL_MS = 100;
+  var RELEASE_MARGIN_SECONDS = 0.1;
+  var STOP_FADE_SECONDS = 0.015;
+  function disconnect(node) {
+    try {
+      node?.disconnect?.();
+    } catch {
+    }
+  }
+  function voiceEndTime(voice) {
+    return voice.stopTime + RELEASE_MARGIN_SECONDS;
+  }
+  function releaseVoice(voice) {
+    disconnect(voice.gainNode);
+    if (voice.pianoVoice) {
+      disconnect(voice.pianoVoice.noteGain);
+      disconnect(voice.pianoVoice.hammerTransient?.gain);
+    }
+  }
+  function fadeOut(param, now, alreadySounding) {
+    try {
+      param.cancelScheduledValues?.(now);
+      if (alreadySounding) {
+        param.setValueAtTime(param.value, now);
+        param.linearRampToValueAtTime(1e-4, now + STOP_FADE_SECONDS);
+      } else {
+        param.setValueAtTime(0, now);
+      }
+    } catch {
+    }
+  }
+  function silenceVoice(voice, now) {
+    const alreadySounding = voice.startTime <= now;
+    const stopAt = now + STOP_FADE_SECONDS;
+    if (voice.gainNode) fadeOut(voice.gainNode.gain, now, alreadySounding);
+    try {
+      voice.source?.stop(stopAt);
+    } catch {
+    }
+    if (voice.pianoVoice) {
+      fadeOut(voice.pianoVoice.noteGain.gain, now, alreadySounding);
+      for (const partial of voice.pianoVoice.oscillators) {
+        try {
+          partial.oscillator.stop(stopAt);
+        } catch {
+        }
+      }
+      try {
+        voice.pianoVoice.hammerTransient?.noiseSource.stop(now);
+      } catch {
+      }
+    }
+  }
+  function startSongScheduler(audioContext2, song, options = {}) {
+    const lookaheadSeconds = Math.max(0.05, options.lookaheadSeconds ?? DEFAULT_LOOKAHEAD_SECONDS);
+    const tickIntervalMs = Math.max(1, options.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS);
+    const { startAt, scheduleNote } = createSongNoteScheduler(audioContext2, song, options);
+    const pending = [...song.events].sort((left, right) => left.start - right.start);
+    let nextIndex = 0;
+    let activeVoices = [];
+    let peakActiveVoiceCount = 0;
+    let stopped = false;
+    let ended = false;
+    let timer = null;
+    function clearTimer() {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }
+    function pump() {
+      if (stopped || ended) return 0;
+      const now = audioContext2.currentTime;
+      if (activeVoices.length > 0) {
+        const stillActive = [];
+        for (const voice of activeVoices) {
+          if (voiceEndTime(voice) < now) releaseVoice(voice);
+          else stillActive.push(voice);
+        }
+        activeVoices = stillActive;
+      }
+      const horizon = now + lookaheadSeconds;
+      let scheduledNow = 0;
+      while (nextIndex < pending.length && startAt + pending[nextIndex].start < horizon) {
+        const voice = scheduleNote(pending[nextIndex]);
+        nextIndex += 1;
+        scheduledNow += 1;
+        if (voice.assignment.mode !== "silent") activeVoices.push(voice);
+      }
+      if (activeVoices.length > peakActiveVoiceCount) peakActiveVoiceCount = activeVoices.length;
+      if (nextIndex >= pending.length && activeVoices.length === 0) {
+        ended = true;
+        clearTimer();
+        options.onEnded?.();
+      }
+      return scheduledNow;
+    }
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      clearTimer();
+      const now = audioContext2.currentTime;
+      const silenced = activeVoices;
+      activeVoices = [];
+      for (const voice of silenced) silenceVoice(voice, now);
+      if (silenced.length === 0) return;
+      if (options.manual || typeof setTimeout !== "function") {
+        return;
+      }
+      setTimeout(() => {
+        for (const voice of silenced) releaseVoice(voice);
+      }, (STOP_FADE_SECONDS + RELEASE_MARGIN_SECONDS) * 1e3);
+    }
+    pump();
+    if (!options.manual && !ended) {
+      timer = setInterval(pump, tickIntervalMs);
+    }
+    return {
+      startAt,
+      totalNoteCount: pending.length,
+      getScheduledNoteCount: () => nextIndex,
+      getActiveVoices: () => activeVoices,
+      getPeakActiveVoiceCount: () => peakActiveVoiceCount,
+      pump,
+      stop,
+      isFinished: () => stopped || ended
+    };
   }
 
   // src/player.ts
@@ -1281,7 +1414,7 @@
     let state = "idle";
     let baseOffsetMs = 0;
     let startedAtAudioTime = 0;
-    let activeVoices2 = [];
+    let activeVoices = [];
     const timeUpdateCallbacks = /* @__PURE__ */ new Set();
     let timeUpdateTimer = null;
     function clampMs(ms2) {
@@ -1294,21 +1427,21 @@
       const elapsedMs = Math.max(0, (audioContext2.currentTime - startedAtAudioTime) * 1e3);
       return clampMs(baseOffsetMs + elapsedMs);
     }
-    function stopActiveVoices2() {
-      for (const voice of activeVoices2) {
+    function stopActiveVoices() {
+      for (const voice of activeVoices) {
         try {
           voice.oscillator.stop(audioContext2.currentTime);
         } catch {
         }
         voice.oscillator.onended = null;
       }
-      activeVoices2 = [];
+      activeVoices = [];
     }
     function noteIsAudible(event, offsetSeconds) {
       return event.start + event.duration > offsetSeconds;
     }
     function scheduleFrom(offsetMs) {
-      stopActiveVoices2();
+      stopActiveVoices();
       const offsetSeconds = offsetMs / 1e3;
       const startAt = audioContext2.currentTime;
       for (const event of song.events) {
@@ -1338,7 +1471,7 @@
         gainNode.gain.exponentialRampToValueAtTime(1e-4, stopAt);
         oscillator.start(when);
         oscillator.stop(stopAt + 0.02);
-        activeVoices2.push({ trackIndex: event.trackIndex, oscillator, gainNode });
+        activeVoices.push({ trackIndex: event.trackIndex, oscillator, gainNode });
       }
       baseOffsetMs = offsetMs;
       startedAtAudioTime = startAt;
@@ -1370,7 +1503,7 @@
     function pause() {
       if (state !== "playing") return;
       const ms2 = computeCurrentTimeMs();
-      stopActiveVoices2();
+      stopActiveVoices();
       baseOffsetMs = ms2;
       state = "paused";
       emitTimeUpdate(ms2);
@@ -1382,7 +1515,7 @@
       startTimeUpdateLoop();
     }
     function stop() {
-      stopActiveVoices2();
+      stopActiveVoices();
       baseOffsetMs = 0;
       state = "stopped";
       stopTimeUpdateLoop();
@@ -1417,7 +1550,7 @@
         return trackVolumes.get(trackIndex) ?? 1;
       },
       eq,
-      getActiveVoiceCount: () => activeVoices2.length,
+      getActiveVoiceCount: () => activeVoices.length,
       dispose: stopTimeUpdateLoop
     };
   }
@@ -2787,37 +2920,7 @@
     }
     return sharedAudioContext;
   }
-  var activeDemoVoices = [];
-  function stopActiveDemoVoices(ctx) {
-    const now = ctx.currentTime;
-    const FADE_SECONDS = 0.015;
-    for (const voice of activeDemoVoices) {
-      try {
-        voice.source?.stop(now);
-      } catch {
-      }
-      if (voice.pianoVoice) {
-        try {
-          const gainParam = voice.pianoVoice.noteGain.gain;
-          gainParam.cancelScheduledValues?.(now);
-          gainParam.setValueAtTime(gainParam.value, now);
-          gainParam.linearRampToValueAtTime(1e-4, now + FADE_SECONDS);
-        } catch {
-        }
-        for (const partial of voice.pianoVoice.oscillators) {
-          try {
-            partial.oscillator.stop(now + FADE_SECONDS);
-          } catch {
-          }
-        }
-        try {
-          voice.pianoVoice.hammerTransient?.noiseSource.stop(now);
-        } catch {
-        }
-      }
-    }
-    activeDemoVoices = [];
-  }
+  var activeScheduler = null;
   function makeNoteEvent(overrides) {
     return {
       trackIndex: 0,
@@ -2893,12 +2996,18 @@
   async function playSong(song, label, trackSoundMap = {}) {
     const ctx = getAudioContext();
     await resumeWithTimeout(ctx);
-    stopActiveDemoVoices(ctx);
+    activeScheduler?.stop();
     log(`--- Playing: ${label} ---`);
-    const voices = scheduleSong(ctx, song, { profile: "gm", trackSoundMap });
-    activeDemoVoices = voices;
-    const pianoVoiceCount = voices.filter((v) => v.pianoVoice).length;
-    log(`  scheduled ${voices.length} voice(s), ${pianoVoiceCount} through the additive piano-timbre voice.`);
+    const scheduler = startSongScheduler(ctx, song, {
+      profile: "gm",
+      trackSoundMap,
+      onEnded: () => log(`  finished: ${label}`)
+    });
+    activeScheduler = scheduler;
+    const pianoVoiceCount = scheduler.getActiveVoices().filter((v) => v.pianoVoice).length;
+    log(
+      `  scheduling ${scheduler.totalNoteCount} voice(s) just-in-time: ${scheduler.getScheduledNoteCount()} queued for the first few seconds (${pianoVoiceCount} through the additive piano-timbre voice), the rest as playback reaches them.`
+    );
   }
   async function playPedalComparison(pedalDown) {
     try {
@@ -5290,29 +5399,7 @@ Please report this to https://github.com/markedjs/marked.`;
     if (!sharedAudioContext2) sharedAudioContext2 = new AudioContext();
     return sharedAudioContext2;
   }
-  var activeVoices = [];
-  function stopActiveVoices(ctx) {
-    const now = ctx.currentTime;
-    for (const voice of activeVoices) {
-      try {
-        voice.source?.stop(now);
-      } catch {
-      }
-      if (voice.pianoVoice) {
-        for (const partial of voice.pianoVoice.oscillators) {
-          try {
-            partial.oscillator.stop(now + 0.02);
-          } catch {
-          }
-        }
-        try {
-          voice.pianoVoice.hammerTransient?.noiseSource.stop(now);
-        } catch {
-        }
-      }
-    }
-    activeVoices = [];
-  }
+  var activeScheduler2 = null;
   function makeNoteEvent2(overrides) {
     return {
       trackIndex: 0,
@@ -5470,17 +5557,16 @@ Please report this to https://github.com/markedjs/marked.`;
     try {
       const ctx = getAudioContext2();
       await ctx.resume();
-      stopActiveVoices(ctx);
+      activeScheduler2?.stop();
       const loadedSong = loadedSongGetter();
       const trackIndex = currentTrackIndex(loadedSong);
       const song = loadedSong && els().trackSelect.value !== "demo-phrase" ? loadedSong : makeDemoSong(trackIndex);
       log2(`--- ${label}: ${profile ? describeProfile(profile) : "Pristine: A440, no faults."} ---`);
-      const voices = scheduleSong(ctx, song, {
+      activeScheduler2 = startSongScheduler(ctx, song, {
         profile: "gm",
         tuningProfileByTrack: profile ? { [trackIndex]: profile } : void 0
       });
-      activeVoices = voices;
-      log2(`  scheduled ${voices.length} voice(s) on track ${trackIndex}.`);
+      log2(`  scheduling ${activeScheduler2.totalNoteCount} voice(s) on track ${trackIndex}.`);
     } catch (error) {
       log2(`ERROR: ${error.message}`);
       console.error(error);
