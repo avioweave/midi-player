@@ -45,6 +45,10 @@ import { ORGAN_VOICES } from './organ-voice.ts';
 import { FREE_REED_VOICES } from './free-reed-voice.ts';
 import { BOWED_STRING_FAMILY_VOICES } from './bowed-string-family-voices.ts';
 import { BRASS_FAMILY_VOICES } from './brass-family-voices.ts';
+import { MALLET_PERCUSSION_VOICES } from './mallet-percussion-voice.ts';
+import { MUSIC_BOX_DULCIMER_VOICES } from './music-box-dulcimer-voice.ts';
+import { REED_WOODWIND_VOICES } from './reed-woodwind-voice.ts';
+import { EDGE_TONE_PIPE_VOICES } from './edge-tone-pipe-voice.ts';
 
 /** GM program 3, "Honky-tonk Piano" -- see `tuning-profile.ts`'s
  * `HONKY_TONK_TUNING_PROFILE` docs for the research this encodes. Notes on
@@ -228,6 +232,18 @@ export const INSTRUMENT_FAMILY_VOICES: readonly InstrumentFamilyVoiceHandler[] =
   // Brass (GM 56-61, partial): trumpet/trombone/tuba/muted trumpet/
   // French horn/brass section -- see docs/brass-research.md.
   ...BRASS_FAMILY_VOICES,
+  // Chromatic Percussion (GM 8-15): struck free-free bars/tubes/tines --
+  // see docs/mallet-percussion-research.md.
+  ...MALLET_PERCUSSION_VOICES,
+  ...MUSIC_BOX_DULCIMER_VOICES,
+  // Reed family (GM 64-71): single-reed conical (sax), single-reed
+  // cylindrical (clarinet, even-harmonic-suppressed), double reed (oboe/
+  // english horn/bassoon) -- see docs/reed-woodwind-research.md.
+  ...REED_WOODWIND_VOICES,
+  // Pipe family (GM 72-79): edge-tone/fipple excitation, same family as
+  // the calliope/organ flue pipes at breath pressure -- see
+  // docs/edge-tone-pipe-research.md.
+  ...EDGE_TONE_PIPE_VOICES,
 ];
 
 /**

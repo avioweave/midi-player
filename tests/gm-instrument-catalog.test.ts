@@ -56,16 +56,19 @@ describe('GM instrument catalog (128-program index, 16-family grouping)', () => 
     expect(catalog[127].family.name).toBe('Sound Effects');
   });
 
-  it('reports a real voice model for every researched program (piano, guitar/bass, calliope, organ, free-reed, bowed strings, brass); everything else is still the oscillator fallback', () => {
+  it('reports a real voice model for every researched program (piano, chromatic percussion, guitar/bass, calliope, organ, free-reed, bowed strings, brass, reed, pipe); everything else is still the oscillator fallback', () => {
     const catalog = buildGmInstrumentCatalog();
     const modeled = new Set([
       0, 1, 2, 3, 4, 5, 6, 7, // piano family
+      8, 9, 10, 11, 12, 13, 14, 15, // chromatic percussion (mallets + music box + dulcimer)
       16, 17, 18, 19, // organ
       20, 21, 22, 23, // free-reed
       24, 25, 27, 28, // guitar
       33, 34, 35, // bass
       40, 41, 42, 43, 45, // bowed strings (40-43) + pizzicato (45); tremolo (44) deferred
       56, 57, 58, 59, 60, 61, // brass
+      64, 65, 66, 67, 68, 69, 70, 71, // reed woodwinds
+      72, 73, 74, 75, 76, 77, 78, 79, // pipe woodwinds
       80, // calliope
     ]);
     const expectedNameByProgram: Record<number, string> = {
@@ -77,6 +80,14 @@ describe('GM instrument catalog (128-program index, 16-family grouping)', () => 
       5: 'electric-piano-2',
       6: 'harpsichord',
       7: 'clavinet',
+      8: 'celesta',
+      9: 'glockenspiel',
+      10: 'music-box',
+      11: 'vibraphone',
+      12: 'marimba',
+      13: 'xylophone',
+      14: 'tubular-bells',
+      15: 'dulcimer',
       16: 'drawbar-organ',
       17: 'percussive-organ',
       18: 'rock-organ',
@@ -103,6 +114,22 @@ describe('GM instrument catalog (128-program index, 16-family grouping)', () => 
       59: 'brass',
       60: 'brass',
       61: 'brass',
+      64: 'soprano-sax',
+      65: 'alto-sax',
+      66: 'tenor-sax',
+      67: 'baritone-sax',
+      68: 'oboe',
+      69: 'english-horn',
+      70: 'bassoon',
+      71: 'clarinet',
+      72: 'piccolo',
+      73: 'flute',
+      74: 'recorder',
+      75: 'pan-flute',
+      76: 'blown-bottle',
+      77: 'shakuhachi',
+      78: 'whistle',
+      79: 'ocarina',
       80: 'calliope',
     };
     for (const entry of catalog) {
