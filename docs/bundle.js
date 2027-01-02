@@ -2868,9 +2868,31 @@
       infoEvents
     };
   }
+  function resumeWithTimeout(ctx, timeoutMs = 400) {
+    if (ctx.state === "running") return Promise.resolve();
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      ctx.resume().then(done, done);
+      const start = performance.now();
+      const poll = () => {
+        if (settled) return;
+        if (ctx.state === "running" || performance.now() - start > timeoutMs) {
+          done();
+          return;
+        }
+        setTimeout(poll, 25);
+      };
+      poll();
+    });
+  }
   async function playSong(song, label, trackSoundMap = {}) {
     const ctx = getAudioContext();
-    await ctx.resume();
+    await resumeWithTimeout(ctx);
     stopActiveDemoVoices(ctx);
     log(`--- Playing: ${label} ---`);
     const voices = scheduleSong(ctx, song, { profile: "gm", trackSoundMap });
@@ -2924,7 +2946,8 @@
       if (oscillatorOnly) {
         for (const track of song.trackSummaries) trackSoundMap[track.index] = "wave:sine";
       }
-      await resumePromise;
+      resumePromise.catch(() => {
+      });
       await playSong(song, `${label}${oscillatorOnly ? " [OLD: flat oscillator, forced]" : " [NEW: additive piano timbre]"}`, trackSoundMap);
     } catch (error) {
       log(`ERROR loading/playing ${path}: ${error.message}`);

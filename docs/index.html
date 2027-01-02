@@ -73,6 +73,18 @@
   #research-panel blockquote { border-left: 3px solid #444; margin: 0.5rem 0; padding-left: 0.8rem; color: #b8b8c2; }
   #research-panel table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
   #research-panel th, #research-panel td { border: 1px solid #2a2d36; padding: 0.4rem; text-align: left; }
+
+  /* --- Floating log/diagnostics panel: always visible, no scrolling
+     required to see what happened after a button click. --- */
+  #floating-log { position: fixed; right: 0.8rem; bottom: 0.8rem; width: min(420px, 92vw); max-height: 60vh; background: #0b0c10; border: 1px solid #3a3d46; border-radius: 10px; box-shadow: 0 4px 24px rgba(0,0,0,0.5); z-index: 9999; display: flex; flex-direction: column; font-size: 0.78rem; }
+  #floating-log-header { display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 0.7rem; cursor: pointer; background: #15171d; border-radius: 10px 10px 0 0; border-bottom: 1px solid #2a2d36; user-select: none; }
+  #floating-log-header span.title { font-weight: 600; color: #e8e8ec; }
+  #floating-log-header span.hint { color: #8fb8ff; font-size: 0.72rem; }
+  #floating-log-body { overflow-y: auto; padding: 0.6rem 0.7rem; }
+  #floating-log.collapsed #floating-log-body { display: none; }
+  #piano-diagnostics-live { font-family: ui-monospace, Consolas, monospace; color: #8fb8ff; margin: 0 0 0.4rem; }
+  #log, #piano-diagnostics { background: #000; color: #8fff8f; font-family: ui-monospace, Consolas, monospace; font-size: 0.74rem; max-height: 160px; overflow-y: auto; padding: 0.5rem; border-radius: 6px; white-space: pre-wrap; margin: 0 0 0.5rem; }
+
 </style>
 </head>
 <body>
@@ -276,17 +288,10 @@
     </div>
   </section>
 
-  <section>
-    <h2>Live log</h2>
-    <pre id="log"></pre>
-  </section>
-
-  <section>
-    <h2>Audio diagnostics</h2>
-    <p class="legend">If a song plays briefly then goes silent with no error above, this panel shows the real <code>AudioContext</code> state over time -- no DevTools needed. Reproduce the issue, then copy this text.</p>
-    <p id="piano-diagnostics-live" style="font-family:monospace"></p>
-    <pre id="piano-diagnostics"></pre>
-  </section>
+  <!-- Live log + audio diagnostics are rendered as a floating panel (see
+       #floating-log below) instead of a normal in-flow section -- the
+       original complaint was having to scroll past all the research
+       content above just to see log output while testing a button click. -->
 
   <details class="dev-tools">
     <summary>Developer test tools (GM program audition, midi-forge test songs)</summary>
@@ -314,6 +319,18 @@
       </div>
     </section>
   </details>
+
+  <div id="floating-log">
+    <div id="floating-log-header" onclick="document.getElementById('floating-log').classList.toggle('collapsed')">
+      <span class="title">▤ Log &amp; diagnostics</span>
+      <span class="hint">click to collapse/expand</span>
+    </div>
+    <div id="floating-log-body">
+      <p id="piano-diagnostics-live"></p>
+      <pre id="piano-diagnostics"></pre>
+      <pre id="log"></pre>
+    </div>
+  </div>
 
   <script src="./bundle.js"></script>
 </body>

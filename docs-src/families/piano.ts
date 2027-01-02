@@ -154,9 +154,49 @@ function makeSong(events: NoteEvent[], infoEvents: ParsedSong['infoEvents'] = []
   };
 }
 
+/** DIAGNOSTIC evidence (real, reproduced repeatedly): after the autoplay-
+ * gesture-ordering fix, `ctx.resume()`'s own returned PROMISE can still
+ * hang indefinitely -- never resolving, never rejecting -- even though the
+ * page is not frozen and `ctx.state` itself is already (or becomes)
+ * `'running'`. `await ctx.resume()` blocking on that promise is exactly
+ * what produced "plays a short blip [whatever had already been scheduled
+ * before this point] then permanent silence until reload": every line of
+ * code after the await (stopping old voices, logging, and -- critically --
+ * the entire `scheduleSong()` call that creates every oscillator) never
+ * ran at all. This never throws, so the existing try/catch around
+ * `playRealSong()` couldn't have caught it either. Root cause of the
+ * `resume()` promise itself hanging is outside this code's control (a
+ * browser-level AudioContext implementation quirk); the fix here is to
+ * never let scheduling block on it: call `resume()` for its side effect
+ * (unlocking the context) but proceed once `ctx.state === 'running'`,
+ * whichever comes first -- racing the promise against a short poll/timeout
+ * rather than awaiting it unconditionally. */
+function resumeWithTimeout(ctx: AudioContext, timeoutMs = 400): Promise<void> {
+  if (ctx.state === 'running') return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    ctx.resume().then(done, done);
+    const start = performance.now();
+    const poll = () => {
+      if (settled) return;
+      if (ctx.state === 'running' || performance.now() - start > timeoutMs) {
+        done();
+        return;
+      }
+      setTimeout(poll, 25);
+    };
+    poll();
+  });
+}
+
 async function playSong(song: ParsedSong, label: string, trackSoundMap: TrackSoundMap = {}): Promise<void> {
   const ctx = getAudioContext();
-  await ctx.resume();
+  await resumeWithTimeout(ctx);
   // Silence whatever the previous isolated-effect click scheduled before
   // scheduling this one -- otherwise repeated clicks (the sustain-pedal
   // buttons most audibly, since a held-pedal note can ring for up to
@@ -256,11 +296,15 @@ async function playRealSong(path: string, label: string, oscillatorOnly: boolean
       for (const track of song.trackSummaries) trackSoundMap[track.index] = 'wave:sine';
     }
 
-    // Make sure the gesture-synchronous resume() has actually landed
-    // before scheduling notes against the context (playSong() below also
-    // calls ctx.resume() itself, which is a harmless no-op once already
-    // running -- this await just guarantees we don't race it).
-    await resumePromise;
+    // NOTE: we deliberately do NOT `await resumePromise` here -- that
+    // promise can hang indefinitely (see `resumeWithTimeout()`'s doc
+    // comment above), which silently blocked the rest of this function
+    // forever with no error ever surfacing. `resume()` was already
+    // called synchronously above for its side effect; `playSong()` below
+    // uses `resumeWithTimeout()` to proceed safely regardless of whether
+    // this promise ever actually settles. Still attach a no-op catch so
+    // an eventual rejection doesn't surface as an unhandled rejection.
+    resumePromise.catch(() => {});
     await playSong(song, `${label}${oscillatorOnly ? ' [OLD: flat oscillator, forced]' : ' [NEW: additive piano timbre]'}`, trackSoundMap);
   } catch (error) {
     log(`ERROR loading/playing ${path}: ${(error as Error).message}`);
