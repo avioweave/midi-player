@@ -328,7 +328,13 @@
       { ratio: 2, gain: 0.85 },
       { ratio: 3, gain: 0.55 },
       { ratio: 4, gain: 0.3 }
-    ]
+    ],
+    // ~C2, Askenfelt & Jansson 1993: 3.1ms at a moderate dynamic, shortening
+    // ~30% toward forte (the same relative change they measured in the
+    // middle register, applied here since the big soft bass hammers still
+    // stiffen nonlinearly under a harder blow, just from a longer baseline).
+    hammerContactSecondsAtPp: 31e-4,
+    hammerContactSecondsAtFf: 22e-4
   };
   var MID_PROFILE = {
     naturalDecaySeconds: 3.2,
@@ -339,7 +345,12 @@
       { ratio: 1, gain: 1 },
       { ratio: 2, gain: 0.6 },
       { ratio: 3, gain: 0.3 }
-    ]
+    ],
+    // ~C4, Askenfelt & Jansson 1993: 2.1ms moderate dynamic; the paper's own
+    // middle-register piano-to-forte measurement (2.5ms -> 1.8ms, -28%)
+    // applied directly here.
+    hammerContactSecondsAtPp: 21e-4,
+    hammerContactSecondsAtFf: 15e-4
   };
   var TREBLE_PROFILE = {
     naturalDecaySeconds: 1.1,
@@ -349,7 +360,12 @@
     partials: [
       { ratio: 1, gain: 1 },
       { ratio: 2, gain: 0.35 }
-    ]
+    ],
+    // ~C7, Askenfelt & Jansson 1993: 0.6ms moderate dynamic; treble hammers
+    // are already small/hard so the relative pp->ff shortening is similar
+    // (~25%) even though the absolute contact time is far shorter than bass.
+    hammerContactSecondsAtPp: 6e-4,
+    hammerContactSecondsAtFf: 45e-5
   };
   var BASS_TOP_NOTE = 47;
   var MID_TOP_NOTE = 71;
@@ -364,19 +380,29 @@
   function stretchedPartialFrequencyHz(fundamentalHz, partialRatio, inharmonicityCoefficient) {
     return partialRatio * fundamentalHz * Math.sqrt(1 + inharmonicityCoefficient * partialRatio * partialRatio);
   }
-  var HAMMER_TRANSIENT_DURATION_SECONDS = 0.02;
-  var HAMMER_CUTOFF_BASE_HZ = 1800;
-  var HAMMER_CUTOFF_VELOCITY_RANGE_HZ = 4500;
-  var MISSING_FELT_CUTOFF_BONUS_HZ = 2200;
+  var HAMMER_DURATION_CONTACT_MULTIPLIER = 3;
+  var HAMMER_TRANSIENT_MIN_DURATION_SECONDS = 4e-3;
+  var HAMMER_TRANSIENT_MAX_DURATION_SECONDS = 0.012;
+  var HAMMER_CUTOFF_MIN_HZ = 120;
+  var HAMMER_CUTOFF_MAX_HZ = 4e3;
+  var HAMMER_GAIN_SCALE = 0.55;
+  var MISSING_FELT_CONTACT_MULTIPLIER = 0.45;
   var MISSING_FELT_GAIN_MULTIPLIER = 1.6;
   var THUD_DURATION_SECONDS = 0.035;
   var THUD_CUTOFF_HZ = 220;
-  function scheduleHammerTransient(audioContext, destination, startTime, velocity, brightness, missingFelt = false) {
+  function createHammerTransient(audioContext, destination, startTime, velocity, brightness, registerProfile, missingFelt = false) {
     if (typeof audioContext.createBufferSource !== "function" || typeof audioContext.createBuffer !== "function") {
       return null;
     }
+    const contactSecondsBase = registerProfile.hammerContactSecondsAtPp - (registerProfile.hammerContactSecondsAtPp - registerProfile.hammerContactSecondsAtFf) * brightness;
+    const contactSeconds = contactSecondsBase * (missingFelt ? MISSING_FELT_CONTACT_MULTIPLIER : 1);
+    const cutoffHz = Math.max(HAMMER_CUTOFF_MIN_HZ, Math.min(HAMMER_CUTOFF_MAX_HZ, 1 / contactSeconds));
+    const durationSeconds = Math.max(
+      HAMMER_TRANSIENT_MIN_DURATION_SECONDS,
+      Math.min(HAMMER_TRANSIENT_MAX_DURATION_SECONDS, contactSeconds * HAMMER_DURATION_CONTACT_MULTIPLIER)
+    );
     const sampleRate = audioContext.sampleRate || 44100;
-    const length = Math.max(1, Math.round(HAMMER_TRANSIENT_DURATION_SECONDS * sampleRate));
+    const length = Math.max(1, Math.round(durationSeconds * sampleRate));
     const buffer = audioContext.createBuffer(1, length, sampleRate);
     const data = buffer.getChannelData(0);
     for (let i2 = 0; i2 < data.length; i2 += 1) {
@@ -385,25 +411,25 @@
     const noiseSource = audioContext.createBufferSource();
     noiseSource.buffer = buffer;
     const filter = audioContext.createBiquadFilter();
-    filter.type = "highpass";
-    const cutoffHz = HAMMER_CUTOFF_BASE_HZ + brightness * HAMMER_CUTOFF_VELOCITY_RANGE_HZ + (missingFelt ? MISSING_FELT_CUTOFF_BONUS_HZ : 0);
+    filter.type = "lowpass";
     filter.frequency.setValueAtTime(cutoffHz, startTime);
     filter.Q.setValueAtTime(0.7, startTime);
     const gain = audioContext.createGain();
     const velocityGain = Math.max(0.08, Math.min(1, velocity / 110));
-    const peakGain = PIANO_VOICE_LEVEL * (0.06 + 0.16 * velocityGain) * (missingFelt ? MISSING_FELT_GAIN_MULTIPLIER : 1);
+    const peakGain = PIANO_VOICE_LEVEL * HAMMER_GAIN_SCALE * (0.06 + 0.16 * velocityGain) * (missingFelt ? MISSING_FELT_GAIN_MULTIPLIER : 1);
+    const attackSeconds = durationSeconds * 0.25;
     gain.gain.setValueAtTime(1e-4, startTime);
-    gain.gain.linearRampToValueAtTime(peakGain, startTime + 2e-3);
-    gain.gain.exponentialRampToValueAtTime(1e-4, startTime + HAMMER_TRANSIENT_DURATION_SECONDS);
+    gain.gain.linearRampToValueAtTime(peakGain, startTime + attackSeconds);
+    gain.gain.exponentialRampToValueAtTime(1e-4, startTime + durationSeconds);
     noiseSource.connect(filter);
     filter.connect(gain);
     gain.connect(destination);
     noiseSource.start(startTime);
-    noiseSource.stop(startTime + HAMMER_TRANSIENT_DURATION_SECONDS + 0.01);
+    noiseSource.stop(startTime + durationSeconds + 0.01);
     if (missingFelt) {
       scheduleHammerThud(audioContext, destination, startTime, velocityGain);
     }
-    return { noiseSource, filter, gain, durationSeconds: HAMMER_TRANSIENT_DURATION_SECONDS, cutoffHz };
+    return { noiseSource, filter, gain, durationSeconds, cutoffHz, contactSecondsUsed: contactSeconds };
   }
   function scheduleHammerThud(audioContext, destination, startTime, velocityGain) {
     const sampleRate = audioContext.sampleRate || 44100;
@@ -491,12 +517,13 @@
     noteGain.gain.linearRampToValueAtTime(velocityGain, startTime + MIN_ATTACK_SECONDS);
     noteGain.gain.setValueAtTime(velocityGain, Math.max(startTime + MIN_ATTACK_SECONDS, releaseStartTime));
     noteGain.gain.exponentialRampToValueAtTime(1e-4, stopTime);
-    const hammerTransient = scheduleHammerTransient(
+    const hammerTransient = createHammerTransient(
       audioContext,
       destination,
       startTime,
       event.velocity,
       brightness,
+      registerProfile,
       tuningProfile?.hammerFelt?.missingFelt ?? false
     );
     return { event, registerProfile, startTime, noteOffTime, releaseStartTime, stopTime, oscillators, noteGain, hammerTransient };
