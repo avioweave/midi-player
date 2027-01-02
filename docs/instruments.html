@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>All 128 General MIDI instruments — AvioWeave MIDI Player</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; background: #0f1115; color: #e8e8ec; }
+  h1 { font-size: 1.3rem; }
+  p.sub { color: #a7a7b3; }
+  section { margin: 1.2rem 0; padding: 1rem; border: 1px solid #2a2d36; border-radius: 10px; background: #15171d; }
+  a { color: #80b3ff; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.88rem; margin-top: 0.5rem; }
+  th, td { border: 1px solid #2a2d36; padding: 0.35rem 0.6rem; text-align: left; }
+  tr.family-header-row td { background: #1b1e26; font-size: 0.95rem; }
+  .family-tag { display: inline-block; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; background: #23262f; color: #9aa0ad; padding: 0.12rem 0.45rem; border-radius: 999px; margin-left: 0.4rem; }
+  code { background: #000; padding: 0.1rem 0.3rem; border-radius: 4px; }
+  .principle { border-left: 3px solid #6a5acd; padding-left: 1rem; }
+</style>
+</head>
+<body>
+  <p><a href="./index.html">&larr; Back to player demo</a></p>
+  <h1>All 128 General MIDI instruments</h1>
+  <p class="sub">
+    Every GM program (0-127), grouped into the 16 standard GM families of 8 programs
+    each, with each row's live voice-model status straight from
+    <code>buildGmInstrumentCatalog()</code> (<code>src/gm-instrument-catalog.ts</code>) —
+    this table can never disagree with <code>src/instrument-family-voices.ts</code>'s real
+    registry, because it's computed from it, not hand-copied.
+  </p>
+
+  <section class="principle">
+    <h2>Design principle: register-dependent character</h2>
+    <p>
+      The Piano family's real voice model varies its timbral/harmonic character by
+      register — the stiff-string inharmonicity coefficient <code>B</code> runs from about
+      <code>0.00015</code> in the bass up to <code>0.0022</code> in the treble
+      (<code>getPianoRegisterProfile()</code>, <code>src/piano-acoustic-voice.ts</code>) —
+      because a real piano's physically shorter, stiffer high strings really do behave
+      differently from its long, loose bass strings. This isn't a piano-specific quirk:
+      strings, winds, and most other acoustic families have genuinely register-dependent
+      physics. As other families eventually get dedicated voice models beyond the
+      oscillator fallback, they should vary timbral/harmonic character by register the
+      same way, where the literature supports it, rather than one fixed timbre just
+      scaled by pitch. One informal, independent data point for this: the project owner's
+      own Roland FP-30X digital piano audibly changes character going up the keyboard,
+      which he attributes to this same register-dependent string physics — see
+      <a href="./families/piano.html">the Piano family page</a>'s "Real-world
+      confirmation" section for the full framing, kept explicitly separate there from the
+      academic citations. This page states the principle only; no new acoustic modeling
+      for other families was attempted in this pass.
+    </p>
+  </section>
+
+  <section>
+    <h2>The 128-instrument index</h2>
+    <div id="gm-instrument-table">Loading…</div>
+  </section>
+
+  <script src="./instruments-bundle.js"></script>
+</body>
+</html>

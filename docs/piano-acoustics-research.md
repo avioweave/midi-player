@@ -196,6 +196,26 @@ of perfect integer-multiple harmonics, and (c) model the physical
 oscillator a few cents off pitch), which is also what produces the natural
 piano "chorus"/beating timbre a single oscillator can't.
 
+### 4.3 Real-world confirmation, informally (not an academic source)
+
+Separately from the literature above, the project owner plays a **Roland
+FP-30X** digital piano and has reported that its modeled sound audibly
+changes character going up the keyboard — his own account is that this
+reflects the real physics Roland's modeling is emulating changing on the
+physically shorter, thinner high strings. That is a plain-language
+description of exactly the register-dependent inharmonicity this section
+covers (`B` rising from bass to treble). It's included here as a useful
+independent real-world data point — a shipped consumer instrument's own
+physical modeling audibly doing the same register-dependent thing this
+doc derives from the academic literature — **not** as a citable acoustic
+source in its own right; it doesn't replace or add precision to
+[10][11][12] above, it just corroborates that the direction (more
+inharmonic, more "shimmer"/bell-like character going up the keyboard) is
+real and perceptible, not just a textbook abstraction. `getPianoRegisterProfile()`
+in `src/piano-acoustic-voice.ts` implements this directionally, running
+`B` from roughly `0.00015` in the bass register up to `0.0022` in the
+treble register.
+
 ## 5. Mapping onto this package's design
 
 | Real mechanism | MIDI message | Where it should live in this codebase |

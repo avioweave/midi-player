@@ -67,6 +67,13 @@ export type {
   BiquadFilterNodeLike,
   ScheduledVoice,
 } from './engine.ts';
+export {
+  GM_FAMILIES,
+  buildGmInstrumentCatalog,
+  catalogEntriesForFamily,
+  gmFamilyBySlug,
+} from './gm-instrument-catalog.ts';
+export type { GmFamily, GmInstrumentCatalogEntry } from './gm-instrument-catalog.ts';
 export { createPlayer } from './player.ts';
 export type {
   PlayerState,

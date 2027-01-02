@@ -15,7 +15,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build:demo": "esbuild docs-src/main.ts --bundle --outfile=docs/bundle.js --format=iife --target=es2020 --sourcemap",
+    "build:demo": "esbuild docs-src/main.ts --bundle --outfile=docs/bundle.js --format=iife --target=es2020 --sourcemap && esbuild docs-src/instruments-page.ts --bundle --outfile=docs/instruments-bundle.js --format=iife --target=es2020 --sourcemap && esbuild docs-src/families/family-page.ts --bundle --outfile=docs/families/family-page-bundle.js --format=iife --target=es2020 --sourcemap",
     "build:render-wav": "esbuild scripts/render-to-wav.ts --bundle --outfile=scripts/render-to-wav.mjs --format=esm --platform=node --target=node20 --external:node-web-audio-api",
     "render:wav": "npm run build:render-wav --silent && node scripts/render-to-wav.mjs"
   },

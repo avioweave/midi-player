@@ -84,7 +84,9 @@
     now play through a real additive, inharmonic, pedal-aware synthesis model instead of a flat
     oscillator — see section 3 below. Every other GM family still plays through the oscillator
     fallback until it gets its own model (the same <code>instrument-family-voices.ts</code> registry
-    pattern the Piano family uses is designed to grow to cover them). Open your own
+    pattern the Piano family uses is designed to grow to cover them). See
+    <a href="./instruments.html">all 128 General MIDI instruments, indexed by family</a> for the
+    full catalog and each family's own research notes page. Open your own
     <code>.mid</code> file, or generate one from
     <a href="https://github.com/avioweave/midi-forge">@avioweave/midi-forge</a> in the developer
     tools section below.
@@ -143,7 +145,10 @@
       Additive/inharmonic/pedal-aware synthesis, wired into the real <code>scheduleSong()</code> path
       (<code>src/instrument-family-voices.ts</code> registers it for GM programs 0-7 only — every other
       family below is a placeholder for later work, same registry pattern). Grounded in
-      <code>docs/piano-acoustics-research.md</code>, rendered in full below. These clips play directly
+      <code>docs/piano-acoustics-research.md</code>, rendered in full below. See also the
+      <a href="./families/piano.html">Piano family research page</a> (part of the
+      <a href="./instruments.html">full 128-instrument index</a>) for the same research framed
+      alongside the other 15 families' honest "not yet modeled" status. These clips play directly
       via <code>scheduleSong()</code> against a plain <code>AudioContext</code> (not routed through the
       player transport above).
     </p>
