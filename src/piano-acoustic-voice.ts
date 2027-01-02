@@ -326,8 +326,10 @@ const HAMMER_TRANSIENT_MAX_DURATION_SECONDS = 0.012;
 /** Floor/ceiling on the derived `fc = 1/contactSeconds` cutoff -- guards
  * against degenerate inputs (e.g. a test-supplied zero contact time)
  * without changing any in-range physical result. */
-const HAMMER_CUTOFF_MIN_HZ = 120;
-const HAMMER_CUTOFF_MAX_HZ = 4000;
+/** Exported so charts/tests can reproduce `createHammerTransient()`'s real
+ * clamp bounds instead of duplicating magic numbers. */
+export const HAMMER_CUTOFF_MIN_HZ = 120;
+export const HAMMER_CUTOFF_MAX_HZ = 4000;
 /** The transient's own relative level, on top of the existing
  * velocity-driven gain curve: lower than before (was effectively ~1x)
  * because a lowpassed, attack-blended excitation needs less level to

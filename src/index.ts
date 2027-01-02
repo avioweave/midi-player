@@ -49,6 +49,8 @@ export {
   getPianoRegisterProfile,
   velocityToBrightness,
   stretchedPartialFrequencyHz,
+  HAMMER_CUTOFF_MIN_HZ,
+  HAMMER_CUTOFF_MAX_HZ,
 } from './piano-acoustic-voice.ts';
 export type {
   PedalEvent,

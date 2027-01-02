@@ -4122,11 +4122,76 @@ Please report this to https://github.com/markedjs/marked.`;
     svg.appendChild(xLabel);
     container.replaceChildren(svg);
   }
+  function renderHammerCutoffChart(container) {
+    const width = 640;
+    const height = 280;
+    const margin = { top: 20, right: 150, bottom: 36, left: 56 };
+    const plotW = width - margin.left - margin.right;
+    const plotH = height - margin.top - margin.bottom;
+    const velocities = Array.from({ length: 128 }, (_, v) => v);
+    const registers = [
+      { label: "Bass (note 33)", note: 33, color: "#ff6b6b" },
+      { label: "Mid (note 60)", note: 60, color: "#ffd93d" },
+      { label: "Treble (note 96)", note: 96, color: "#6bcbef" }
+    ];
+    const series = registers.map((register) => {
+      const profile = getPianoRegisterProfile(register.note);
+      const cutoffHz = velocities.map((v) => {
+        const brightness = velocityToBrightness(v);
+        const contactSeconds = profile.hammerContactSecondsAtPp - (profile.hammerContactSecondsAtPp - profile.hammerContactSecondsAtFf) * brightness;
+        return Math.max(HAMMER_CUTOFF_MIN_HZ, Math.min(HAMMER_CUTOFF_MAX_HZ, 1 / contactSeconds));
+      });
+      return { ...register, cutoffHz };
+    });
+    const maxCutoffHz = Math.max(...series.flatMap((s) => s.cutoffHz));
+    const svg = svgEl("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "img" });
+    svg.setAttribute("aria-label", "Hammer excitation's lowpass cutoff frequency by register and velocity");
+    const x2 = (v) => margin.left + v / 127 * plotW;
+    const y = (hz) => margin.top + plotH - hz / (maxCutoffHz * 1.05) * plotH;
+    svg.appendChild(svgEl("line", { x1: margin.left, y1: margin.top, x2: margin.left, y2: margin.top + plotH, stroke: "#555" }));
+    svg.appendChild(svgEl("line", { x1: margin.left, y1: margin.top + plotH, x2: margin.left + plotW, y2: margin.top + plotH, stroke: "#555" }));
+    for (const { cutoffHz, color } of series) {
+      const path = velocities.map((v, i2) => `${i2 === 0 ? "M" : "L"} ${x2(v).toFixed(1)} ${y(cutoffHz[i2]).toFixed(1)}`).join(" ");
+      svg.appendChild(svgEl("path", { d: path, fill: "none", stroke: color, "stroke-width": 2 }));
+    }
+    const refHz = 2e3;
+    if (refHz < maxCutoffHz * 1.05) {
+      svg.appendChild(
+        svgEl("line", { x1: margin.left, y1: y(refHz), x2: margin.left + plotW, y2: y(refHz), stroke: "#888", "stroke-dasharray": "4,3" })
+      );
+      const refLabel = svgEl("text", { x: margin.left + plotW + 6, y: y(refHz) + 4, fill: "#888", "font-size": 11 });
+      refLabel.textContent = "old highpass floor (2kHz)";
+      svg.appendChild(refLabel);
+    }
+    series.forEach(({ label, color }, i2) => {
+      const ly = margin.top + i2 * 20;
+      svg.appendChild(svgEl("rect", { x: margin.left + plotW + 10, y: ly - 9, width: 10, height: 10, fill: color }));
+      const text = svgEl("text", { x: margin.left + plotW + 24, y: ly, fill: "#ccc", "font-size": 11 });
+      text.textContent = label;
+      svg.appendChild(text);
+    });
+    const xLabel = svgEl("text", { x: margin.left + plotW / 2, y: height - 6, fill: "#aaa", "font-size": 12, "text-anchor": "middle" });
+    xLabel.textContent = "MIDI velocity (0-127)";
+    svg.appendChild(xLabel);
+    const yLabel = svgEl("text", {
+      x: 14,
+      y: margin.top + plotH / 2,
+      fill: "#aaa",
+      "font-size": 12,
+      "text-anchor": "middle",
+      transform: `rotate(-90 14 ${margin.top + plotH / 2})`
+    });
+    yLabel.textContent = "Excitation lowpass cutoff (Hz)";
+    svg.appendChild(yLabel);
+    container.replaceChildren(svg);
+  }
   function initPianoFamilyCharts() {
     const inharmonicityContainer = document.getElementById("chart-inharmonicity");
     const velocityContainer = document.getElementById("chart-velocity");
+    const hammerCutoffContainer = document.getElementById("chart-hammer-cutoff");
     if (inharmonicityContainer) renderInharmonicityChart(inharmonicityContainer);
     if (velocityContainer) renderVelocityRolloffChart(velocityContainer);
+    if (hammerCutoffContainer) renderHammerCutoffChart(hammerCutoffContainer);
   }
 
   // docs-src/families/family-page.ts

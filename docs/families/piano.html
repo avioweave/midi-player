@@ -108,6 +108,18 @@
     <h3>Velocity-driven brightness / harmonic rolloff</h3>
     <p class="legend">Computed live from <code>velocityToBrightness()</code> and the same upper-partial weighting formula <code>schedulePianoVoice()</code> actually applies.</p>
     <div class="chart-wrap" id="chart-velocity"></div>
+
+    <h3>Hammer excitation cutoff: why it sounds like felt now, not a click</h3>
+    <p class="legend">
+      Computed live from <code>createHammerTransient()</code>'s real
+      <code>fc = 1/contactSeconds</code> formula (Askenfelt &amp; Jansson
+      1993 measured hammer-string contact times) and the same clamp
+      bounds the voice applies. Every curve sits well under the dashed
+      2kHz line — the floor of the old highpass design this fix replaced,
+      which ran 1.8-6.3kHz and put most of the transient's energy above
+      it. See <code>docs/piano-acoustics-research.md</code> section 3.1.
+    </p>
+    <div class="chart-wrap" id="chart-hammer-cutoff"></div>
   </section>
 
   <section>

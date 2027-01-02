@@ -5,7 +5,13 @@
  * `velocityToBrightness`) -- not illustrative mockups -- so the charts stay
  * correct if those coefficients ever change.
  */
-import { getPianoRegisterProfile, stretchedPartialFrequencyHz, velocityToBrightness } from '../../src/index.ts';
+import {
+  getPianoRegisterProfile,
+  stretchedPartialFrequencyHz,
+  velocityToBrightness,
+  HAMMER_CUTOFF_MIN_HZ,
+  HAMMER_CUTOFF_MAX_HZ,
+} from '../../src/index.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -156,9 +162,103 @@ export function renderVelocityRolloffChart(container: HTMLElement): void {
   container.replaceChildren(svg);
 }
 
+/**
+ * Hammer excitation lowpass cutoff: plots the EXACT `fc = clamp(1 /
+ * contactSeconds)` formula `createHammerTransient()` uses at note-on,
+ * per register, across the full velocity range -- reusing the real
+ * measured contact times (`getPianoRegisterProfile()`,
+ * `hammerContactSecondsAtPp`/`AtFf`, Askenfelt & Jansson 1993) and the
+ * same clamp bounds the voice itself applies
+ * (`HAMMER_CUTOFF_MIN_HZ`/`MAX_HZ`). This is the fix shipped in
+ * 9a0a2ff/47833d7 (lowpass felt-thud, not a highpass click) made
+ * visible: every curve should sit in the ~100Hz-2.5kHz band, an order
+ * of magnitude below where the old highpass design ran (1.8-6.3kHz).
+ */
+export function renderHammerCutoffChart(container: HTMLElement): void {
+  const width = 640;
+  const height = 280;
+  const margin = { top: 20, right: 150, bottom: 36, left: 56 };
+  const plotW = width - margin.left - margin.right;
+  const plotH = height - margin.top - margin.bottom;
+
+  const velocities = Array.from({ length: 128 }, (_, v) => v);
+  const registers: { label: string; note: number; color: string }[] = [
+    { label: 'Bass (note 33)', note: 33, color: '#ff6b6b' },
+    { label: 'Mid (note 60)', note: 60, color: '#ffd93d' },
+    { label: 'Treble (note 96)', note: 96, color: '#6bcbef' },
+  ];
+
+  const series = registers.map((register) => {
+    const profile = getPianoRegisterProfile(register.note);
+    const cutoffHz = velocities.map((v) => {
+      const brightness = velocityToBrightness(v);
+      const contactSeconds =
+        profile.hammerContactSecondsAtPp -
+        (profile.hammerContactSecondsAtPp - profile.hammerContactSecondsAtFf) * brightness;
+      return Math.max(HAMMER_CUTOFF_MIN_HZ, Math.min(HAMMER_CUTOFF_MAX_HZ, 1 / contactSeconds));
+    });
+    return { ...register, cutoffHz };
+  });
+
+  const maxCutoffHz = Math.max(...series.flatMap((s) => s.cutoffHz));
+
+  const svg = svgEl('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img' });
+  svg.setAttribute('aria-label', "Hammer excitation's lowpass cutoff frequency by register and velocity");
+
+  const x = (v: number) => margin.left + (v / 127) * plotW;
+  const y = (hz: number) => margin.top + plotH - (hz / (maxCutoffHz * 1.05)) * plotH;
+
+  svg.appendChild(svgEl('line', { x1: margin.left, y1: margin.top, x2: margin.left, y2: margin.top + plotH, stroke: '#555' }));
+  svg.appendChild(svgEl('line', { x1: margin.left, y1: margin.top + plotH, x2: margin.left + plotW, y2: margin.top + plotH, stroke: '#555' }));
+
+  for (const { cutoffHz, color } of series) {
+    const path = velocities.map((v, i) => `${i === 0 ? 'M' : 'L'} ${x(v).toFixed(1)} ${y(cutoffHz[i]).toFixed(1)}`).join(' ');
+    svg.appendChild(svgEl('path', { d: path, fill: 'none', stroke: color, 'stroke-width': 2 }));
+  }
+
+  // 2kHz reference line: the old highpass design's LOW end, shown so
+  // the gap between "where the fix now runs" and "where the bug used
+  // to run" is visible at a glance, not just asserted in prose.
+  const refHz = 2000;
+  if (refHz < maxCutoffHz * 1.05) {
+    svg.appendChild(
+      svgEl('line', { x1: margin.left, y1: y(refHz), x2: margin.left + plotW, y2: y(refHz), stroke: '#888', 'stroke-dasharray': '4,3' })
+    );
+    const refLabel = svgEl('text', { x: margin.left + plotW + 6, y: y(refHz) + 4, fill: '#888', 'font-size': 11 });
+    refLabel.textContent = 'old highpass floor (2kHz)';
+    svg.appendChild(refLabel);
+  }
+
+  series.forEach(({ label, color }, i) => {
+    const ly = margin.top + i * 20;
+    svg.appendChild(svgEl('rect', { x: margin.left + plotW + 10, y: ly - 9, width: 10, height: 10, fill: color }));
+    const text = svgEl('text', { x: margin.left + plotW + 24, y: ly, fill: '#ccc', 'font-size': 11 });
+    text.textContent = label;
+    svg.appendChild(text);
+  });
+
+  const xLabel = svgEl('text', { x: margin.left + plotW / 2, y: height - 6, fill: '#aaa', 'font-size': 12, 'text-anchor': 'middle' });
+  xLabel.textContent = 'MIDI velocity (0-127)';
+  svg.appendChild(xLabel);
+  const yLabel = svgEl('text', {
+    x: 14,
+    y: margin.top + plotH / 2,
+    fill: '#aaa',
+    'font-size': 12,
+    'text-anchor': 'middle',
+    transform: `rotate(-90 14 ${margin.top + plotH / 2})`,
+  });
+  yLabel.textContent = 'Excitation lowpass cutoff (Hz)';
+  svg.appendChild(yLabel);
+
+  container.replaceChildren(svg);
+}
+
 export function initPianoFamilyCharts(): void {
   const inharmonicityContainer = document.getElementById('chart-inharmonicity');
   const velocityContainer = document.getElementById('chart-velocity');
+  const hammerCutoffContainer = document.getElementById('chart-hammer-cutoff');
   if (inharmonicityContainer) renderInharmonicityChart(inharmonicityContainer);
   if (velocityContainer) renderVelocityRolloffChart(velocityContainer);
+  if (hammerCutoffContainer) renderHammerCutoffChart(hammerCutoffContainer);
 }
