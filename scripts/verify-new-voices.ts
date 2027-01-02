@@ -19,7 +19,13 @@ import type { NoteEvent, ParsedSong } from '../src/types.ts';
 
 const SAMPLE_RATE = 44100;
 const NOTE_DURATION = 0.6;
-const GAP = 0.4;
+// Several new pad/FX profiles have releases up to ~1.8s (module docs:
+// the defining "slow attack / long release" pad characteristic, plus
+// FX 4 "atmosphere"'s deliberately even slower envelope) -- a bigger
+// gap between slots than the original 0.4s keeps one voice's release
+// tail from bleeding into the NEXT case's measurement window and
+// skewing its RMS/centroid reading.
+const GAP = 2.2;
 const SLOT = NOTE_DURATION + GAP;
 
 interface Case {
@@ -64,6 +70,51 @@ const CASES: Case[] = [
   { label: 'Flute', program: 73, note: 74, channel: 31 },
   { label: 'Pan Flute', program: 75, note: 69, channel: 32 },
   { label: 'Blown Bottle', program: 76, note: 60, channel: 33 },
+  { label: 'Lead 2 (sawtooth)', program: 81, note: 69, channel: 34 },
+  { label: 'Lead 3 (calliope synth)', program: 82, note: 67, channel: 35 },
+  { label: 'Lead 4 (chiff)', program: 83, note: 72, channel: 36 },
+  { label: 'Lead 5 (charang)', program: 84, note: 64, channel: 37 },
+  { label: 'Lead 6 (voice)', program: 85, note: 60, channel: 38 },
+  { label: 'Lead 7 (fifths)', program: 86, note: 60, channel: 39 },
+  { label: 'Lead 8 (bass + lead)', program: 87, note: 48, channel: 40 },
+  { label: 'Pad 1 (new age)', program: 88, note: 60, channel: 41 },
+  { label: 'Pad 2 (warm)', program: 89, note: 60, channel: 42 },
+  { label: 'Pad 3 (polysynth)', program: 90, note: 60, channel: 43 },
+  { label: 'Pad 4 (choir)', program: 91, note: 60, channel: 44 },
+  { label: 'Pad 5 (bowed)', program: 92, note: 55, channel: 45 },
+  { label: 'Pad 6 (metallic)', program: 93, note: 60, channel: 46 },
+  { label: 'Pad 7 (halo)', program: 94, note: 67, channel: 47 },
+  { label: 'Pad 8 (sweep)', program: 95, note: 55, channel: 48 },
+  { label: 'FX 1 (rain)', program: 96, note: 72, channel: 49 },
+  { label: 'FX 2 (soundtrack)', program: 97, note: 48, channel: 50 },
+  { label: 'FX 3 (crystal)', program: 98, note: 76, channel: 51 },
+  { label: 'FX 4 (atmosphere)', program: 99, note: 43, channel: 52 },
+  { label: 'FX 5 (brightness)', program: 100, note: 60, channel: 53 },
+  { label: 'FX 6 (goblins)', program: 101, note: 55, channel: 54 },
+  { label: 'FX 7 (echoes)', program: 102, note: 69, channel: 55 },
+  { label: 'FX 8 (sci-fi)', program: 103, note: 60, channel: 56 },
+  // --- BEGIN appended by guitar/bass/strings/ensemble subagent ---
+  { label: 'Electric Guitar (jazz)', program: 26, note: 57, channel: 57 },
+  { label: 'Overdriven Guitar', program: 29, note: 57, channel: 58 },
+  { label: 'Distortion Guitar', program: 30, note: 57, channel: 59 },
+  { label: 'Guitar Harmonics', program: 31, note: 57, channel: 60 },
+  { label: 'Acoustic Bass', program: 32, note: 40, channel: 61 },
+  { label: 'Slap Bass 1', program: 36, note: 40, channel: 62 },
+  { label: 'Slap Bass 2', program: 37, note: 40, channel: 63 },
+  { label: 'Synth Bass 1', program: 38, note: 36, channel: 64 },
+  { label: 'Synth Bass 2', program: 39, note: 36, channel: 65 },
+  { label: 'Tremolo Strings', program: 44, note: 69, channel: 66 },
+  { label: 'Orchestral Harp', program: 46, note: 60, channel: 67 },
+  { label: 'Timpani', program: 47, note: 48, channel: 68 },
+  { label: 'String Ensemble 1', program: 48, note: 60, channel: 69 },
+  { label: 'String Ensemble 2', program: 49, note: 60, channel: 70 },
+  { label: 'Synth Strings 1', program: 50, note: 60, channel: 71 },
+  { label: 'Synth Strings 2', program: 51, note: 60, channel: 72 },
+  { label: 'Choir Aahs', program: 52, note: 60, channel: 73 },
+  { label: 'Voice Oohs', program: 53, note: 60, channel: 74 },
+  { label: 'Synth Voice', program: 54, note: 60, channel: 75 },
+  { label: 'Orchestra Hit', program: 55, note: 60, channel: 76 },
+  // --- END appended by guitar/bass/strings/ensemble subagent ---
   { label: 'Drum: Kick (35)', program: 0, note: 36, channel: 9, drum: true },
   { label: 'Drum: Snare (38)', program: 0, note: 38, channel: 9, drum: true },
   { label: 'Drum: Closed HH (42)', program: 0, note: 42, channel: 9, drum: true },
@@ -153,7 +204,7 @@ async function main() {
   for (let i = 0; i < CASES.length; i += 1) {
     const c = CASES[i]!;
     const startSample = Math.round(i * SLOT * SAMPLE_RATE);
-    const endSample = Math.round((i * SLOT + NOTE_DURATION + 0.3) * SAMPLE_RATE); // include release tail
+    const endSample = Math.round((i * SLOT + NOTE_DURATION + 2.0) * SAMPLE_RATE); // include the (possibly long) release tail
     const window = channelData.slice(startSample, Math.min(endSample, channelData.length));
     const energy = rms(window);
     const centroid = spectralCentroidHz(window, SAMPLE_RATE);
@@ -169,6 +220,42 @@ async function main() {
     process.exit(1);
   }
   console.log('\nAll new voices produced real, non-silent audio.');
+
+  // Extra proof for the task's own requirement: pad envelopes should be
+  // measurably slower-attack than lead envelopes IN THE RENDERED AUDIO,
+  // not just in the profile constants. Measures the time from note-on to
+  // 90%-of-this-voice's-own-peak RMS (50ms sliding frames) for one lead
+  // and one pad case and asserts the pad's attack is meaningfully slower.
+  function timeToNinetyPercentPeakSeconds(caseIndex: number): number {
+    const startSample = Math.round(caseIndex * SLOT * SAMPLE_RATE);
+    const endSample = Math.round((caseIndex * SLOT + NOTE_DURATION + 2.0) * SAMPLE_RATE);
+    const window = channelData.slice(startSample, Math.min(endSample, channelData.length));
+    const frameSize = Math.round(0.05 * SAMPLE_RATE);
+    const frameRmsValues: number[] = [];
+    for (let offset = 0; offset < window.length; offset += frameSize) {
+      frameRmsValues.push(rms(window.slice(offset, offset + frameSize)));
+    }
+    const peak = Math.max(...frameRmsValues);
+    const threshold = peak * 0.9;
+    const frameIndex = frameRmsValues.findIndex((value) => value >= threshold);
+    return ((frameIndex >= 0 ? frameIndex : frameRmsValues.length) * frameSize) / SAMPLE_RATE;
+  }
+
+  const leadCaseIndex = CASES.findIndex((c) => c.program === 81 && !c.drum);
+  const padCaseIndex = CASES.findIndex((c) => c.program === 89 && !c.drum);
+  if (leadCaseIndex >= 0 && padCaseIndex >= 0) {
+    const leadAttackSeconds = timeToNinetyPercentPeakSeconds(leadCaseIndex);
+    const padAttackSeconds = timeToNinetyPercentPeakSeconds(padCaseIndex);
+    console.log(
+      `\nAttack-time proof: Lead 2 (sawtooth) reaches 90% of its own peak at ${leadAttackSeconds.toFixed(3)}s; ` +
+        `Pad 2 (warm) reaches 90% of its own peak at ${padAttackSeconds.toFixed(3)}s.`
+    );
+    if (padAttackSeconds <= leadAttackSeconds) {
+      console.error('FAIL: pad attack was not measurably slower than the lead attack in the rendered audio.');
+      process.exit(1);
+    }
+    console.log('OK: the pad genuinely ramps up slower than the lead in the rendered audio, not just in profile constants.');
+  }
 }
 
 main().catch((error) => {

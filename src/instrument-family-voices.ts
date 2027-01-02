@@ -49,6 +49,18 @@ import { MALLET_PERCUSSION_VOICES } from './mallet-percussion-voice.ts';
 import { MUSIC_BOX_DULCIMER_VOICES } from './music-box-dulcimer-voice.ts';
 import { REED_WOODWIND_VOICES } from './reed-woodwind-voice.ts';
 import { EDGE_TONE_PIPE_VOICES } from './edge-tone-pipe-voice.ts';
+// --- BEGIN appended by guitar/bass/strings/ensemble subagent (GM 26,
+// 29-32, 36-39, 44, 46-55) -- see each file's own top-of-file docs and
+// docs/guitar-distortion-research.md, docs/bass-extended-research.md,
+// docs/strings-tail-research.md, docs/ensemble-research.md. ---
+import { GUITAR_DISTORTION_VOICES } from './guitar-distortion-voice.ts';
+import { BASS_EXTENDED_VOICES } from './bass-extended-voices.ts';
+import { STRINGS_TAIL_VOICES } from './strings-tail-voices.ts';
+import { ENSEMBLE_FAMILY_VOICES } from './ensemble-family-voices.ts';
+// --- END appended by guitar/bass/strings/ensemble subagent ---
+import { SYNTH_LEAD_FAMILY_VOICES } from './synth-lead-family-voices.ts';
+import { SYNTH_PAD_FAMILY_VOICES } from './synth-pad-family-voices.ts';
+import { SYNTH_EFFECTS_FAMILY_VOICES } from './synth-effects-family-voices.ts';
 
 /** GM program 3, "Honky-tonk Piano" -- see `tuning-profile.ts`'s
  * `HONKY_TONK_TUNING_PROFILE` docs for the research this encodes. Notes on
@@ -244,6 +256,40 @@ export const INSTRUMENT_FAMILY_VOICES: readonly InstrumentFamilyVoiceHandler[] =
   // the calliope/organ flue pipes at breath pressure -- see
   // docs/edge-tone-pipe-research.md.
   ...EDGE_TONE_PIPE_VOICES,
+  // --- BEGIN appended by guitar/bass/strings/ensemble subagent ---
+  // Guitar family tail (GM 26, 29-31): jazz electric guitar, overdriven/
+  // distortion waveshaping, and artificial/pinch harmonics -- see
+  // docs/guitar-distortion-research.md.
+  ...GUITAR_DISTORTION_VOICES,
+  // Bass family tail (GM 32, 36-39): acoustic/upright bass, slap bass
+  // 1/2, and real subtractive-synth bass 1/2 -- see
+  // docs/bass-extended-research.md.
+  ...BASS_EXTENDED_VOICES,
+  // Strings family tail (GM 44, 46-47): tremolo-bowing technique,
+  // orchestral harp, and the inharmonic struck-membrane timpani model --
+  // see docs/strings-tail-research.md.
+  ...STRINGS_TAIL_VOICES,
+  // Ensemble family, all of GM 48-55 (previously entirely unmodeled):
+  // detuned bowed-string chorus, synth-pad strings, vowel-formant choir,
+  // vocoder-flavored synth voice, and a layered orchestra-hit sforzando
+  // burst -- see docs/ensemble-research.md.
+  ...ENSEMBLE_FAMILY_VOICES,
+  // --- END appended by guitar/bass/strings/ensemble subagent ---
+  // Synth Lead family (GM 81-87, partial): 80 (Lead 1, square) is
+  // already claimed above by `calliopeFamilyVoice` (likely a pre-
+  // existing off-by-one mapping bug -- see docs/synth-lead-research.md
+  // and synth-lead-family-voices.ts's top-of-file note; out of scope to
+  // fix here). Punchy-ADSR subtractive synthesis, noise-burst "chiff",
+  // soft-clip-distortion stand-in, vocal-formant filtering, interval-
+  // stacking -- see docs/synth-lead-research.md.
+  ...SYNTH_LEAD_FAMILY_VOICES,
+  // Synth Pad family (GM 88-95): slow-attack/long-release subtractive
+  // and FM synthesis -- see docs/synth-pad-research.md.
+  ...SYNTH_PAD_FAMILY_VOICES,
+  // Synth Effects family (GM 96-103): filtered-noise droplets, FM
+  // sidebands, ring modulation, discrete echo taps, pitch sweeps -- see
+  // docs/synth-effects-research.md.
+  ...SYNTH_EFFECTS_FAMILY_VOICES,
 ];
 
 /**
