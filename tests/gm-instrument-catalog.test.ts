@@ -74,6 +74,10 @@ describe('GM instrument catalog (128-program index, 16-family grouping)', () => 
       81, 82, 83, 84, 85, 86, 87, // synth lead
       88, 89, 90, 91, 92, 93, 94, 95, // synth pad
       96, 97, 98, 99, 100, 101, 102, 103, // synth effects
+      62, 63, // synth brass (gap in the brass family)
+      104, 105, 106, 107, 108, 109, 110, 111, // ethnic (full family)
+      112, 113, 114, 115, 116, 117, 118, 119, // percussive (full family)
+      120, 121, 122, 123, 124, 125, 126, 127, // sound effects (full family)
     ]);
     const expectedNameByProgram: Record<number, string> = {
       0: 'piano',
@@ -178,6 +182,32 @@ describe('GM instrument catalog (128-program index, 16-family grouping)', () => 
       101: 'fx-6-goblins',
       102: 'fx-7-echoes',
       103: 'fx-8-sci-fi',
+      62: 'synth-brass',
+      63: 'synth-brass',
+      104: 'sitar',
+      105: 'banjo',
+      106: 'shamisen',
+      107: 'koto',
+      108: 'kalimba',
+      109: 'bag-pipe',
+      110: 'fiddle',
+      111: 'shanai',
+      112: 'tinkle-bell',
+      113: 'agogo',
+      114: 'steel-drums',
+      115: 'woodblock',
+      116: 'taiko-drum',
+      117: 'melodic-tom',
+      118: 'synth-drum',
+      119: 'reverse-cymbal',
+      120: 'guitar-fret-noise',
+      121: 'breath-noise',
+      122: 'seashore',
+      123: 'bird-tweet',
+      124: 'telephone-ring',
+      125: 'helicopter',
+      126: 'applause',
+      127: 'gunshot',
     };
     for (const entry of catalog) {
       if (modeled.has(entry.program)) {

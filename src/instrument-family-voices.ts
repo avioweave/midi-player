@@ -61,6 +61,18 @@ import { ENSEMBLE_FAMILY_VOICES } from './ensemble-family-voices.ts';
 import { SYNTH_LEAD_FAMILY_VOICES } from './synth-lead-family-voices.ts';
 import { SYNTH_PAD_FAMILY_VOICES } from './synth-pad-family-voices.ts';
 import { SYNTH_EFFECTS_FAMILY_VOICES } from './synth-effects-family-voices.ts';
+// --- BEGIN appended by percussive/sound-effects subagent (GM 112-127)
+// -- see docs/percussive-family-research.md and
+// docs/sound-effects-family-research.md. ---
+import { PERCUSSIVE_FAMILY_VOICES } from './percussive-family-voices.ts';
+import { SOUND_EFFECTS_FAMILY_VOICES } from './sound-effects-family-voices.ts';
+// --- END appended by percussive/sound-effects subagent ---
+// --- BEGIN appended by synth-brass/ethnic subagent (GM 62-63, 104-111) --
+// see each file's own top-of-file docs and docs/synth-brass-research.md,
+// docs/ethnic-research.md. ---
+import { SYNTH_BRASS_VOICES } from './synth-brass-voices.ts';
+import { ETHNIC_FAMILY_VOICES } from './ethnic-family-voices.ts';
+// --- END appended by synth-brass/ethnic subagent ---
 
 /** GM program 3, "Honky-tonk Piano" -- see `tuning-profile.ts`'s
  * `HONKY_TONK_TUNING_PROFILE` docs for the research this encodes. Notes on
@@ -290,6 +302,38 @@ export const INSTRUMENT_FAMILY_VOICES: readonly InstrumentFamilyVoiceHandler[] =
   // sidebands, ring modulation, discrete echo taps, pitch sweeps -- see
   // docs/synth-effects-research.md.
   ...SYNTH_EFFECTS_FAMILY_VOICES,
+  // --- BEGIN appended by synth-brass/ethnic subagent ---
+  // Brass family tail (GM 62-63): real electronic subtractive-synth
+  // emulation of a brass section (not the acoustic lip-reed model
+  // `brassFamilyVoice` covers) -- see docs/synth-brass-research.md.
+  ...SYNTH_BRASS_VOICES,
+  // Ethnic family, all of GM 104-111 (previously entirely unmodeled):
+  // sitar/banjo/shamisen/koto (plucked-string reuse), kalimba
+  // (cantilevered-tine reuse), bag pipe (free-reed-partial reuse, sustained
+  // drone envelope), fiddle (direct violin/bowed-string reuse), shanai
+  // (double-reed-partial reuse, buzzier/nasal formant) -- see
+  // docs/ethnic-research.md.
+  ...ETHNIC_FAMILY_VOICES,
+  // --- END appended by synth-brass/ethnic subagent ---
+  // --- BEGIN appended by percussive/sound-effects subagent ---
+  // Percussive family, all of GM 112-119 (previously entirely
+  // unmodeled): pitched metal-bell (tinkle bell/agogo), tuned-partial
+  // steelpan, wood-strike woodblock, struck-membrane taiko/melodic tom,
+  // electronic synth-drum pitch-sweep, and a reversed-envelope metallic
+  // swell for reverse cymbal -- every note here tracks its own MIDI
+  // pitch, unlike channel-10 drum-kit percussion -- see
+  // docs/percussive-family-research.md.
+  ...PERCUSSIVE_FAMILY_VOICES,
+  // Sound Effects family, all of GM 120-127 (previously entirely
+  // unmodeled, and the hardest family to justify as "real instruments"):
+  // genuine noise/synthesis techniques per program (spectral-swept
+  // scrape noise, formant-shaped breath noise, brown-noise wave swell,
+  // FM bird-chirp sweeps, the real two-tone telephone ring convention,
+  // rotor-chop noise, dense stochastic applause bursts, and a single
+  // impulsive gunshot transient) rather than defaulting every program to
+  // a flat oscillator -- see docs/sound-effects-family-research.md.
+  ...SOUND_EFFECTS_FAMILY_VOICES,
+  // --- END appended by percussive/sound-effects subagent ---
 ];
 
 /**

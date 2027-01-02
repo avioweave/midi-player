@@ -1,8 +1,12 @@
 # Brass family research notes (GM programs 56-63)
 
-**Status:** overview-level research only — not a per-instrument deep
-dive. No dedicated voice model exists for this family; every note here
-falls back to the flat single-oscillator voice in `engine.ts`.
+**Status:** GM 56-61 (the acoustic lip-reed instruments) have a real
+voice model — see `docs/brass-research.md` and `brass-voice.ts`/
+`brass-family-voices.ts`. GM 62-63 (Synth Brass 1/2) also now have a
+real voice model — a classic analog subtractive-synth emulation, NOT the
+acoustic lip-reed model — see `docs/synth-brass-research.md` and
+`synth-brass-voices.ts`. The rest of this page's acoustic-research notes
+on 56-61 are unchanged from before either model existed.
 
 ## Instruments in this family
 
@@ -57,11 +61,13 @@ say, a flute [2].
 
 ## Voice model status in this codebase
 
-**No dedicated voice model.** All eight programs fall back to the flat
-oscillator, which has no lip-reed regime-locking behavior and critically
-no loudness-dependent nonlinear brightening — the single most
-commonly-cited reason a synthesized brass patch sounds thin/unconvincing
-at high velocity compared to a sampled or physically modeled one.
+**Real model for all eight programs.** GM 56-61 use the additive
+lip-reed model in `brass-voice.ts`/`brass-family-voices.ts` (see
+`docs/brass-research.md`). GM 62-63 (Synth Brass 1/2) use a real
+classic-analog subtractive-synth emulation in `synth-brass-voices.ts`
+(see `docs/synth-brass-research.md`) instead of the flat oscillator --
+appropriately, since these two GM patches are themselves electronic
+synthesizer targets, not acoustic brass sources.
 
 ## References
 

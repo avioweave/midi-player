@@ -1,8 +1,13 @@
 # Ethnic family research notes (GM programs 104-111)
 
-**Status:** overview-level research only — not a per-instrument deep
-dive. No dedicated voice model exists for this family; every note here
-falls back to the flat single-oscillator voice in `engine.ts`.
+**Status:** real voice model for all eight programs now exists —
+`src/ethnic-family-voices.ts`, reusing the plucked-string, cantilevered-
+tine, free-reed-partial, and bowed-string engines per instrument, plus
+`reed-woodwind-voice.ts`'s double-reed partial bank for the shanai. See
+`docs/ethnic-research.md` for the full per-instrument grounding. The
+instrument-by-instrument acoustic notes below predate that model and are
+kept as the underlying research; the model built from them follows the
+same "no shared ethnic acoustic trait" framing this page already argued.
 
 ## Instruments in this family
 
@@ -68,14 +73,15 @@ doesn't exist.)
 
 ## Voice model status in this codebase
 
-**No dedicated voice model.** All eight programs fall back to the flat
-oscillator. Because this GM category actually spans at least four
-distinct acoustic mechanisms (sympathetically-resonant buzzing lute,
-membrane-resonated lute, plucked-bar lamellophone, continuous-drone
-reed aerophone, double-reed aerophone, and "fiddle" = an exact duplicate
-of an already-covered instrument), any real future model here should be
-built per-mechanism and shared with the family that mechanism actually
-belongs to, not as one "ethnic" voice.
+**Real model for all eight programs.** `src/ethnic-family-voices.ts`
+models each instrument by its real mechanism rather than one shared
+"ethnic" voice, exactly per this page's own prediction: sitar/banjo/
+shamisen/koto reuse the plucked-string engine, kalimba reuses the
+cantilevered-tine engine (the lamellophone family), bag pipe reuses the
+free-reed partial bank with a sustained/drone envelope, fiddle reuses the
+violin/bowed-string model directly (the exact duplicate noted above), and
+shanai reuses the double-reed partial bank with an added nasal-formant
+boost. See `docs/ethnic-research.md` for the full grounding.
 
 ## References
 

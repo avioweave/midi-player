@@ -49,7 +49,8 @@ describe('instrument-family-voices registry', () => {
     expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 0 }), {}, 'gm')).toBe(pianoFamilyVoice);
     expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 48 }), {}, 'gm')).not.toBeNull(); // Ensemble (String Ensemble 1) -- now modeled, see ensemble-family-voices.ts
     expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 96 }), {}, 'gm')).not.toBeNull(); // Synth Effects (FX 1 rain) -- now modeled, see synth-effects-family-voices.ts
-    expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 104 }), {}, 'gm')).toBeNull(); // Ethnic (Sitar) -- still unmodeled
+    expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 62 }), {}, 'gm')).not.toBeNull(); // Synth Brass 1 -- now modeled, see synth-brass-voices.ts
+    expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 104 }), {}, 'gm')).not.toBeNull(); // Ethnic (Sitar) -- now modeled, see ethnic-family-voices.ts
   });
 
   it('does not route an explicitly-overridden track through the piano family', () => {
