@@ -279,16 +279,20 @@ export function initPianoFamilyDemo(): void {
   wireButton('btn-piano-register-bass', () => playRegisterComparison('bass'));
   wireButton('btn-piano-register-treble', () => playRegisterComparison('treble'));
 
+  // NOTE: these paths are relative to docs/families/piano.html (this
+  // module's only caller now that the piano demo lives on its own family
+  // page, not docs/index.html), hence '../assets/...' rather than
+  // './assets/...'.
   wireButton('btn-piano-song-old', () =>
-    playRealSong('./assets/evening-star-march.mid', 'Evening Star March (full piece)', true)
+    playRealSong('../assets/evening-star-march.mid', 'Evening Star March (full piece)', true)
   );
   wireButton('btn-piano-song-new', () =>
-    playRealSong('./assets/evening-star-march.mid', 'Evening Star March (full piece)', false)
+    playRealSong('../assets/evening-star-march.mid', 'Evening Star March (full piece)', false)
   );
   wireButton('btn-polka-song-old', () =>
-    playRealSong('./assets/el-dorado-polka.mid', 'El Dorado Polka (full piece)', true)
+    playRealSong('../assets/el-dorado-polka.mid', 'El Dorado Polka (full piece)', true)
   );
   wireButton('btn-polka-song-new', () =>
-    playRealSong('./assets/el-dorado-polka.mid', 'El Dorado Polka (full piece)', false)
+    playRealSong('../assets/el-dorado-polka.mid', 'El Dorado Polka (full piece)', false)
   );
 }

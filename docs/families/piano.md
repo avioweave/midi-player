@@ -4,8 +4,8 @@
 in this codebase that isn't a stub. This page is the index-page entry
 point; the actual physics/sourcing/charts live in
 [`../piano-acoustics-research.md`](../piano-acoustics-research.md) and
-are rendered in full on the main demo page
-(`docs/index.html`, section "4. Piano-acoustics research").
+are rendered in full further down this same page, alongside the
+interactive demo buttons and charts.
 
 ## Instruments in this family (GM programs 0-7)
 
@@ -56,8 +56,8 @@ shorter/thinner higher strings. That's exactly the **register-dependent
 inharmonicity** this repo's piano voice already implements:
 `getPianoRegisterProfile()` varies the stiff-string coefficient `B` from
 roughly `0.00015` in the bass register up to `0.0022` in the treble
-register (see the inharmonicity chart on the main demo page,
-`docs/index.html` section 3). A commercial digital piano's own
+register (see the inharmonicity chart further down this page). A
+commercial digital piano's own
 register-dependent physical modeling audibly doing the same kind of
 thing is useful **independent real-world confirmation that this
 approach is directionally correct** — but it's a user observation about

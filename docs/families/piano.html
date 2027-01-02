@@ -7,17 +7,47 @@
 <style>
   body { font-family: system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; background: #0f1115; color: #e8e8ec; }
   h1 { font-size: 1.3rem; }
+  h3 { font-size: 0.95rem; }
   section { margin: 1.2rem 0; padding: 1rem; border: 1px solid #2a2d36; border-radius: 10px; background: #15171d; }
   a { color: #80b3ff; }
   table { border-collapse: collapse; width: 100%; font-size: 0.9rem; margin-top: 0.5rem; }
   th, td { border: 1px solid #2a2d36; padding: 0.4rem 0.6rem; text-align: left; }
   #family-nav { font-size: 0.9rem; margin-bottom: 1rem; }
   .nav-sep { color: #555; margin: 0 0.4rem; }
-  #family-research-panel { font-size: 0.92rem; line-height: 1.55; }
-  #family-research-panel h1 { font-size: 1.1rem; }
-  #family-research-panel h2 { font-size: 1rem; margin-top: 1.1rem; }
-  #family-research-panel table { font-size: 0.85rem; }
-  #family-research-panel blockquote { border-left: 3px solid #444; margin: 0.5rem 0; padding-left: 0.8rem; color: #b8b8c2; }
+  #family-research-panel, #piano-acoustics-research-panel { font-size: 0.92rem; line-height: 1.55; }
+  #family-research-panel h1, #piano-acoustics-research-panel h1 { font-size: 1.1rem; }
+  #family-research-panel h2, #piano-acoustics-research-panel h2 { font-size: 1rem; margin-top: 1.1rem; }
+  #family-research-panel table, #piano-acoustics-research-panel table { font-size: 0.85rem; }
+  #family-research-panel blockquote, #piano-acoustics-research-panel blockquote { border-left: 3px solid #444; margin: 0.5rem 0; padding-left: 0.8rem; color: #b8b8c2; }
+  #piano-acoustics-research-panel pre { background: #000; padding: 0.6rem; border-radius: 6px; overflow-x: auto; }
+  #piano-acoustics-research-panel code { background: #000; padding: 0.1rem 0.3rem; border-radius: 4px; }
+
+  .legend { font-size: 0.85rem; color: #c6c6d0; }
+  .row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; align-items: center; }
+  button { cursor: pointer; border: none; border-radius: 8px; padding: 0.6rem 0.9rem; font-size: 0.92rem; font-weight: 600; background: #2a2d36; color: #e8e8ec; }
+  button:hover { filter: brightness(1.2); }
+  button.piano-before { background: #555b66; color: white; }
+  button.piano-after { background: #2e7d32; color: white; }
+  button.piano-compare { background: #9c5a00; color: white; }
+
+  .chart-wrap { overflow-x: auto; margin: 0.5rem 0; }
+  .chart-wrap svg { max-width: 100%; height: auto; }
+
+  /* --- Tuning-fault demo controls --- */
+  fieldset { border: 1px solid #2a2d36; border-radius: 8px; margin-top: 0.8rem; }
+  legend { padding: 0 0.4rem; color: #c6c6d0; font-size: 0.85rem; }
+  select, input[type="range"] { accent-color: #6a5acd; }
+
+  /* --- Floating log/diagnostics panel: always visible, no scrolling
+     required to see what happened after a button click. --- */
+  #floating-log { position: fixed; right: 0.8rem; bottom: 0.8rem; width: min(420px, 92vw); max-height: 60vh; background: #0b0c10; border: 1px solid #3a3d46; border-radius: 10px; box-shadow: 0 4px 24px rgba(0,0,0,0.5); z-index: 9999; display: flex; flex-direction: column; font-size: 0.78rem; }
+  #floating-log-header { display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 0.7rem; cursor: pointer; background: #15171d; border-radius: 10px 10px 0 0; border-bottom: 1px solid #2a2d36; user-select: none; }
+  #floating-log-header span.title { font-weight: 600; color: #e8e8ec; }
+  #floating-log-header span.hint { color: #8fb8ff; font-size: 0.72rem; }
+  #floating-log-body { overflow-y: auto; padding: 0.6rem 0.7rem; }
+  #floating-log.collapsed #floating-log-body { display: none; }
+  #piano-diagnostics-live { font-family: ui-monospace, Consolas, monospace; color: #8fb8ff; margin: 0 0 0.4rem; }
+  #log, #piano-diagnostics { background: #000; color: #8fff8f; font-family: ui-monospace, Consolas, monospace; font-size: 0.74rem; max-height: 160px; overflow-y: auto; padding: 0.5rem; border-radius: 6px; white-space: pre-wrap; margin: 0 0 0.5rem; }
 </style>
 </head>
 <body>
@@ -34,6 +64,155 @@
     <p>The full content of <code>piano.md</code>, rendered below.</p>
     <div id="family-research-panel">Loading…</div>
   </section>
+
+  <section>
+    <h2>Interactive demos</h2>
+    <p class="legend">
+      Additive/inharmonic/pedal-aware synthesis, wired into the real <code>scheduleSong()</code> path
+      (<code>src/instrument-family-voices.ts</code> registers it for GM programs 0-7 only — every other
+      family is a placeholder for later work, same registry pattern). Grounded in the piano-acoustics
+      research below. These clips play directly via <code>scheduleSong()</code> against a plain
+      <code>AudioContext</code> — there's no player transport on this page, unlike the
+      <a href="../index.html">main demo page</a>.
+    </p>
+
+    <h3>Isolated effects (short clips)</h3>
+    <div class="row">
+      <button class="piano-before" id="btn-piano-pedal-up">Sustain pedal UP (damps at note-off)</button>
+      <button class="piano-after" id="btn-piano-pedal-down">Sustain pedal DOWN (rings past note-off)</button>
+    </div>
+    <div class="row">
+      <button class="piano-before" id="btn-piano-velocity-soft">Soft strike (velocity 25)</button>
+      <button class="piano-after" id="btn-piano-velocity-hard">Hard strike (velocity 125, brighter)</button>
+    </div>
+    <div class="row">
+      <button class="piano-before" id="btn-piano-register-bass">Bass register (note 33)</button>
+      <button class="piano-after" id="btn-piano-register-treble">Treble register (note 96)</button>
+    </div>
+
+    <h3>Full real pieces (Forgotten Staves, public-domain transcriptions)</h3>
+    <p class="legend">"OLD" forces the pre-additive-piano flat-oscillator sound on the same real MIDI file via an explicit TrackSoundMap override; "NEW" is the default additive piano voice. Same notes, same timing, different synthesis.</p>
+    <div class="row">
+      <button class="piano-compare" id="btn-piano-song-old">Evening Star March — OLD (flat oscillator)</button>
+      <button class="piano-after" id="btn-piano-song-new">Evening Star March — NEW (piano timbre)</button>
+    </div>
+    <div class="row">
+      <button class="piano-compare" id="btn-polka-song-old">El Dorado Polka — OLD (flat oscillator)</button>
+      <button class="piano-after" id="btn-polka-song-new">El Dorado Polka — NEW (piano timbre)</button>
+    </div>
+
+    <h3>Inharmonicity: stretched partials vs. ideal harmonic series</h3>
+    <p class="legend">Computed live from <code>stretchedPartialFrequencyHz()</code> and each register's real <code>inharmonicityCoefficient</code> (B) — not a mockup.</p>
+    <div class="chart-wrap" id="chart-inharmonicity"></div>
+
+    <h3>Velocity-driven brightness / harmonic rolloff</h3>
+    <p class="legend">Computed live from <code>velocityToBrightness()</code> and the same upper-partial weighting formula <code>schedulePianoVoice()</code> actually applies.</p>
+    <div class="chart-wrap" id="chart-velocity"></div>
+  </section>
+
+  <section>
+    <h2>Piano-acoustics research</h2>
+    <p class="legend">The full content of <code>docs/piano-acoustics-research.md</code> — the physics and citations behind the demos above — rendered here, not linked out.</p>
+    <div id="piano-acoustics-research-panel">Loading…</div>
+  </section>
+
+  <section>
+    <h2>Player-level piano tuning faults (A/B demo)</h2>
+    <p class="legend">
+      Reference-pitch standards and mechanical mistuning faults are a PLAYER
+      setting, not part of the MIDI file — see
+      <code>src/tuning-profile.ts</code> and
+      <code>docs/tuning-fault-research.md</code>. This page always uses the
+      built-in demo phrase (there's no song loader here); choose a named
+      preset or tune individual faults, then A/B against the pristine
+      rendering of the same notes.
+    </p>
+    <div class="row">
+      <label for="tuning-track-select">Track</label>
+      <select id="tuning-track-select"></select>
+    </div>
+    <div class="row">
+      <label for="tuning-preset-select">Preset</label>
+      <select id="tuning-preset-select">
+        <option value="custom">Custom (use sliders below)</option>
+        <option value="pristine">Pristine (A440, no faults)</option>
+        <option value="honkyTonk">Honky-tonk (GM program 3's real preset)</option>
+        <option value="badlyOutOfTuneSaloon">Badly out-of-tune saloon piano</option>
+        <option value="mostlyFineOneWeakString">Mostly fine, one weak string</option>
+      </select>
+    </div>
+    <fieldset>
+      <legend>Custom fault controls (only used when preset = Custom)</legend>
+      <div class="row">
+        <label for="tuning-reference-select">Reference pitch</label>
+        <select id="tuning-reference-select">
+          <option value="a440">A440 (modern standard)</option>
+          <option value="baroque415">Baroque pitch (~415 Hz)</option>
+          <option value="classicalEra430">Classical-era pitch (~430 Hz)</option>
+          <option value="diapasonNormal435">Diapason normal, 1859 (435 Hz)</option>
+          <option value="oldPhilharmonic452">Old Philharmonic pitch (~452 Hz)</option>
+          <option value="newPhilharmonic439">New Philharmonic pitch (439 Hz)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="tuning-drift-select">Register drift curve</label>
+        <select id="tuning-drift-select">
+          <option value="none">None</option>
+          <option value="flatBass">Slightly flat bass</option>
+          <option value="sharpTreble">Slightly sharp treble</option>
+          <option value="uneven">Uneven (flat bass, sharp treble)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="tuning-wire-bias">Wire tension bias</label>
+        <input type="range" id="tuning-wire-bias" min="-50" max="50" step="1" value="0" />
+        <span id="tuning-wire-bias-val"></span>
+      </div>
+      <div class="row">
+        <label for="tuning-wobble-depth">Loose-wire wobble depth</label>
+        <input type="range" id="tuning-wobble-depth" min="0" max="15" step="1" value="0" />
+        <span id="tuning-wobble-depth-val"></span>
+      </div>
+      <div class="row">
+        <label for="tuning-stretch">Stretch multiplier</label>
+        <input type="range" id="tuning-stretch" min="-2" max="5" step="0.1" value="1" />
+        <span id="tuning-stretch-val"></span>
+      </div>
+      <div class="row">
+        <label for="tuning-missing-string">Missing string</label>
+        <input type="checkbox" id="tuning-missing-string" />
+      </div>
+      <div class="row">
+        <label for="tuning-lost-grip">Lost-grip unison string</label>
+        <input type="range" id="tuning-lost-grip" min="0" max="20" step="1" value="0" />
+        <span id="tuning-lost-grip-val"></span>
+      </div>
+      <div class="row">
+        <label for="tuning-hammer-felt">Hammer felt missing</label>
+        <input type="checkbox" id="tuning-hammer-felt" />
+      </div>
+    </fieldset>
+    <p class="legend">Resolved profile: <span id="tuning-profile-summary"></span></p>
+    <div class="row">
+      <button id="btn-tuning-play-pristine">▶ A: Play pristine</button>
+      <button id="btn-tuning-play-fault">▶ B: Play with fault profile</button>
+    </div>
+  </section>
+
+  <!-- Live log + audio diagnostics are rendered as a floating panel so
+       they're always visible without scrolling past the research content
+       above while testing a button click. -->
+  <div id="floating-log">
+    <div id="floating-log-header" onclick="document.getElementById('floating-log').classList.toggle('collapsed')">
+      <span class="title">▤ Log &amp; diagnostics</span>
+      <span class="hint">click to collapse/expand</span>
+    </div>
+    <div id="floating-log-body">
+      <p id="piano-diagnostics-live"></p>
+      <pre id="piano-diagnostics"></pre>
+      <pre id="log"></pre>
+    </div>
+  </div>
 
   <script>window.__GM_FAMILY_SLUG = "piano";</script>
   <script src="./family-page-bundle.js"></script>

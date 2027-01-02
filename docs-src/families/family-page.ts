@@ -17,6 +17,9 @@
  */
 import { buildGmInstrumentCatalog, GM_FAMILIES, type GmFamily } from '../../src/gm-instrument-catalog.ts';
 import { initResearchPanel } from '../research-panel.ts';
+import { initTuningDemo } from '../tuning-demo.ts';
+import { initPianoFamilyDemo } from './piano.ts';
+import { initPianoFamilyCharts } from './piano-charts.ts';
 
 declare global {
   interface Window {
@@ -83,6 +86,20 @@ function init(): void {
   renderProgramTable(family);
   wireFamilyNav(family);
   void initResearchPanel('family-research-panel', `./${family.slug}.md`);
+
+  // Piano is the only family with its own rich interactive demo content
+  // today (isolated effects, full-piece A/B, acoustic charts, the
+  // player-level tuning-fault A/B demo, and the full piano-acoustics
+  // research doc) -- see docs-src/families/piano.ts and piano-charts.ts.
+  // This keeps the other 15 family pages on the exact same generic
+  // bundle/template; only docs/families/piano.html provides the extra
+  // DOM elements these initializers look for.
+  if (family.slug === 'piano') {
+    initPianoFamilyDemo();
+    initPianoFamilyCharts();
+    initTuningDemo(() => null);
+    void initResearchPanel('piano-acoustics-research-panel', '../piano-acoustics-research.md');
+  }
 }
 
 if (document.readyState === 'loading') {

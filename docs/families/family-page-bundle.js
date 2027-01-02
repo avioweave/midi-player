@@ -151,12 +151,25 @@
     "Applause",
     "Gunshot"
   ];
+  function isDrumBankSelected(bankMsb, bankLsb) {
+    return [120, 126, 127].includes(bankMsb) || [120, 126, 127].includes(bankLsb);
+  }
+  function isPercussionEvent(event, profile) {
+    if (event.channel === 9) return true;
+    if (profile === "gs" || profile === "xg" || profile === "game") {
+      return isDrumBankSelected(event.bankMsb, event.bankLsb);
+    }
+    return false;
+  }
 
   // src/pitch.ts
   var A4_MIDI_NOTE = 69;
   var A4_FREQUENCY_HZ = 440;
   function midiNoteToFrequencyHz(note) {
     return A4_FREQUENCY_HZ * Math.pow(2, (note - A4_MIDI_NOTE) / 12);
+  }
+  function pitchBendValueToSemitones(pitchBendValue, pitchBendSensitivitySemitones) {
+    return (pitchBendValue - 8192) / 8192 * pitchBendSensitivitySemitones;
   }
 
   // src/tuning-profile.ts
@@ -217,9 +230,41 @@
     }
     return 0;
   }
+  var SLIGHTLY_FLAT_BASS_CURVE = [
+    { note: 21, cents: -12 },
+    { note: 47, cents: -4 },
+    { note: 48, cents: 0 },
+    { note: 108, cents: 0 }
+  ];
+  var SLIGHTLY_SHARP_TREBLE_CURVE = [
+    { note: 21, cents: 0 },
+    { note: 71, cents: 0 },
+    { note: 72, cents: 4 },
+    { note: 108, cents: 10 }
+  ];
+  var UNEVEN_REGISTER_DRIFT_CURVE = [
+    { note: 21, cents: -15 },
+    { note: 47, cents: -5 },
+    { note: 60, cents: 0 },
+    { note: 72, cents: 6 },
+    { note: 108, cents: 16 }
+  ];
+  var PRISTINE_TUNING_PROFILE = { label: "Pristine (A440, no faults)" };
   var HONKY_TONK_TUNING_PROFILE = {
     label: "Honky-tonk (wide unison detuning)",
     unisonFault: { lostGripExtraCents: 9 }
+  };
+  var BADLY_OUT_OF_TUNE_SALOON_PROFILE = {
+    label: "Badly out-of-tune saloon piano",
+    registerDriftCurve: UNEVEN_REGISTER_DRIFT_CURVE,
+    wireTension: { biasCents: -8, wobbleDepthCents: 6, wobbleRateHz: 4.5 },
+    stretchMultiplier: 1.8,
+    unisonFault: { missingStringCount: 1, lostGripExtraCents: 14 },
+    hammerFelt: { missingFelt: true }
+  };
+  var MOSTLY_FINE_ONE_WEAK_STRING_PROFILE = {
+    label: "Mostly fine, one weak string",
+    unisonFault: { lostGripExtraCents: 6 }
   };
   function centsToRatio(cents) {
     return Math.pow(2, cents / 1200);
@@ -499,6 +544,11 @@
     }
   };
   var INSTRUMENT_FAMILY_VOICES = [pianoFamilyVoice];
+  function resolveInstrumentFamilyVoice(event, trackSoundMap, profile) {
+    if (trackSoundMap[event.trackIndex] !== void 0) return null;
+    if (isPercussionEvent(event, profile)) return null;
+    return INSTRUMENT_FAMILY_VOICES.find((handler) => event.program >= handler.programRange[0] && event.program <= handler.programRange[1]) ?? null;
+  }
 
   // src/gm-instrument-catalog.ts
   var GM_FAMILIES = [
@@ -542,7 +592,7 @@
     return entries;
   }
 
-  // node_modules/marked/lib/marked.esm.js
+  // node_modules/.pnpm/marked@18.4.5/node_modules/marked/lib/marked.esm.js
   function we() {
     return { async: false, breaks: false, extensions: null, gfm: true, hooks: null, pedantic: false, renderer: null, silent: false, tokenizer: null, walkTokens: null };
   }
@@ -2718,6 +2768,1340 @@ Please report this to https://github.com/markedjs/marked.`;
     }
   }
 
+  // src/midi-parser.ts
+  function createReader(bytes) {
+    return { bytes, position: 0 };
+  }
+  function readAscii(reader, length) {
+    const text = readAsciiFromBytes(reader.bytes, reader.position, length);
+    reader.position += length;
+    return text;
+  }
+  function readAsciiFromBytes(bytes, start, length) {
+    let text = "";
+    for (let index = 0; index < length; index += 1) {
+      text += String.fromCharCode(bytes[start + index] ?? 0);
+    }
+    return text;
+  }
+  function readU32(reader) {
+    const value = reader.bytes[reader.position] << 24 | reader.bytes[reader.position + 1] << 16 | reader.bytes[reader.position + 2] << 8 | reader.bytes[reader.position + 3];
+    reader.position += 4;
+    return value >>> 0;
+  }
+  function readU16(reader) {
+    const value = reader.bytes[reader.position] << 8 | reader.bytes[reader.position + 1];
+    reader.position += 2;
+    return value;
+  }
+  function readVarLen(reader) {
+    let value = 0;
+    let byte;
+    do {
+      byte = reader.bytes[reader.position];
+      reader.position += 1;
+      value = value << 7 | byte & 127;
+    } while (byte & 128);
+    return value;
+  }
+  function toSignedByte(value) {
+    return value > 127 ? value - 256 : value;
+  }
+  function bytesToHex(bytes, start, length) {
+    let hex = "";
+    for (let index = 0; index < length; index += 1) {
+      hex += bytes[start + index].toString(16).padStart(2, "0");
+    }
+    return hex;
+  }
+  function parseTrack(reader, trackIndex) {
+    const trackId = readAscii(reader, 4);
+    const trackLength = readU32(reader);
+    const end = reader.position + trackLength;
+    let tick = 0;
+    let runningStatus = 0;
+    const events = [];
+    const summary = {
+      index: trackIndex,
+      name: "",
+      hasPlayableNotes: false,
+      noteCount: 0,
+      lyricCount: 0,
+      programCount: 0,
+      controlChangeCount: 0,
+      tempoCount: 0,
+      sysexCount: 0,
+      metaCount: 0,
+      programValues: [],
+      controlNumbers: [],
+      descriptions: []
+    };
+    if (trackId !== "MTrk") {
+      throw new Error("unsupported track chunk");
+    }
+    while (reader.position < end) {
+      const delta = readVarLen(reader);
+      let status = reader.bytes[reader.position];
+      tick += delta;
+      if (status < 128) {
+        status = runningStatus;
+      } else {
+        reader.position += 1;
+        runningStatus = status;
+      }
+      if (status === 255) {
+        const metaType = reader.bytes[reader.position];
+        reader.position += 1;
+        const metaLength = readVarLen(reader);
+        if (metaType === 81 && metaLength === 3) {
+          events.push({
+            type: "tempo",
+            trackIndex,
+            tick,
+            microsecondsPerQuarter: reader.bytes[reader.position] << 16 | reader.bytes[reader.position + 1] << 8 | reader.bytes[reader.position + 2]
+          });
+          summary.tempoCount += 1;
+        }
+        if (metaType === 3) {
+          const text = readAsciiFromBytes(reader.bytes, reader.position, metaLength);
+          events.push({ type: "trackName", trackIndex, tick, text });
+          if (tick === 0) summary.name = text;
+        }
+        if (metaType === 1) {
+          const textValue = readAsciiFromBytes(reader.bytes, reader.position, metaLength);
+          const lyricDurationMatch = /^LYRICDUR:(\d+)$/i.exec(textValue);
+          if (lyricDurationMatch) {
+            events.push({
+              type: "lyricDuration",
+              trackIndex,
+              tick,
+              durationTicks: Number(lyricDurationMatch[1])
+            });
+          } else {
+            events.push({ type: "text", trackIndex, tick, text: textValue });
+          }
+        }
+        if (metaType === 2) {
+          events.push({
+            type: "copyright",
+            trackIndex,
+            tick,
+            text: readAsciiFromBytes(reader.bytes, reader.position, metaLength)
+          });
+        }
+        if (metaType === 5) {
+          events.push({
+            type: "lyric",
+            trackIndex,
+            tick,
+            text: readAsciiFromBytes(reader.bytes, reader.position, metaLength)
+          });
+          summary.lyricCount += 1;
+        }
+        if (metaType === 4) {
+          events.push({
+            type: "instrumentName",
+            trackIndex,
+            tick,
+            text: readAsciiFromBytes(reader.bytes, reader.position, metaLength)
+          });
+        }
+        if (metaType === 88 && metaLength >= 4) {
+          events.push({
+            type: "timeSignature",
+            trackIndex,
+            tick,
+            numerator: reader.bytes[reader.position],
+            denominator: Math.pow(2, reader.bytes[reader.position + 1])
+          });
+        }
+        if (metaType === 89 && metaLength >= 2) {
+          events.push({
+            type: "keySignature",
+            trackIndex,
+            tick,
+            sharpsFlats: toSignedByte(reader.bytes[reader.position]),
+            scale: reader.bytes[reader.position + 1]
+          });
+        }
+        if (metaType === 127) {
+          events.push({
+            type: "sequencerSpecific",
+            trackIndex,
+            tick,
+            dataHex: bytesToHex(reader.bytes, reader.position, metaLength)
+          });
+        }
+        summary.metaCount += 1;
+        reader.position += metaLength;
+        runningStatus = 0;
+        continue;
+      }
+      if (status === 240 || status === 247) {
+        reader.position += readVarLen(reader);
+        summary.sysexCount += 1;
+        runningStatus = 0;
+        continue;
+      }
+      const command = status >> 4;
+      const channel = status & 15;
+      if (command === 8 || command === 9) {
+        const note = reader.bytes[reader.position];
+        const velocity = reader.bytes[reader.position + 1];
+        reader.position += 2;
+        const isNoteOn = command === 9 && velocity !== 0;
+        events.push({ type: isNoteOn ? "noteOn" : "noteOff", trackIndex, tick, channel, note, velocity });
+        if (isNoteOn) {
+          summary.noteCount += 1;
+          summary.hasPlayableNotes = true;
+        }
+        continue;
+      }
+      if (command === 12) {
+        const program = reader.bytes[reader.position];
+        events.push({ type: "program", trackIndex, tick, channel, program });
+        summary.programCount += 1;
+        if (!summary.programValues.includes(program)) summary.programValues.push(program);
+        reader.position += 1;
+        continue;
+      }
+      if (command === 11) {
+        const controller = reader.bytes[reader.position];
+        const value = reader.bytes[reader.position + 1];
+        events.push({ type: "controlChange", trackIndex, tick, channel, controller, value });
+        summary.controlChangeCount += 1;
+        if (!summary.controlNumbers.includes(controller)) summary.controlNumbers.push(controller);
+        reader.position += 2;
+        continue;
+      }
+      if (command === 14) {
+        const value = reader.bytes[reader.position] | reader.bytes[reader.position + 1] << 7;
+        events.push({ type: "pitchBend", trackIndex, tick, channel, value });
+        reader.position += 2;
+        continue;
+      }
+      if (command === 10) {
+        reader.position += 2;
+        continue;
+      }
+      if (command === 13) {
+        reader.position += 1;
+      }
+    }
+    return { events, summary };
+  }
+  function getProgramAtTick(timeline, tick) {
+    if (!timeline) return 0;
+    let value = 0;
+    for (const entry of timeline) {
+      if (entry.tick <= tick) value = entry.program ?? 0;
+      else break;
+    }
+    return value;
+  }
+  function getControlValueAtTick(timeline, _controller, tick, defaultValue) {
+    if (!timeline) return defaultValue;
+    let value = defaultValue;
+    for (const entry of timeline) {
+      if (entry.tick <= tick) value = entry.value ?? defaultValue;
+      else break;
+    }
+    return value;
+  }
+  function getPitchBendAtTick(timeline, tick) {
+    let value = 8192;
+    if (!timeline) return value;
+    for (const entry of timeline) {
+      if (entry.tick <= tick) value = entry.value ?? 8192;
+      else break;
+    }
+    return value;
+  }
+  function getRpnWriteValueAtTick(channelRpnTimeline, key, tick, defaultValue) {
+    if (!channelRpnTimeline || !channelRpnTimeline[key]) return defaultValue;
+    let value = defaultValue;
+    for (const entry of channelRpnTimeline[key]) {
+      if (entry.tick <= tick) value = entry.value ?? defaultValue;
+      else break;
+    }
+    return value;
+  }
+  function getRpnCoarseTuneAtTick(channelRpnTimeline, tick) {
+    return getRpnWriteValueAtTick(channelRpnTimeline, "0:2", tick, 64) - 64;
+  }
+  function getRpnFineTuneAtTick(channelRpnTimeline, tick) {
+    return (getRpnWriteValueAtTick(channelRpnTimeline, "0:1", tick, 64) - 64) / 64;
+  }
+  function buildRpnTimeline(rawEvents, rpnTimeline) {
+    const channelState = {};
+    for (const event of rawEvents) {
+      if (event.type !== "controlChange" || event.channel === void 0) continue;
+      if (!channelState[event.channel]) channelState[event.channel] = { rpnMsb: 127, rpnLsb: 127 };
+      const state = channelState[event.channel];
+      if (event.controller === 101) {
+        state.rpnMsb = event.value;
+        continue;
+      }
+      if (event.controller === 100) {
+        state.rpnLsb = event.value;
+        continue;
+      }
+      if (event.controller !== 6) continue;
+      if (state.rpnMsb === 127 && state.rpnLsb === 127) continue;
+      if (!rpnTimeline[event.channel]) rpnTimeline[event.channel] = {};
+      const key = `${state.rpnMsb}:${state.rpnLsb}`;
+      if (!rpnTimeline[event.channel][key]) rpnTimeline[event.channel][key] = [];
+      rpnTimeline[event.channel][key].push({ tick: event.tick, value: event.value });
+    }
+  }
+  function buildTempoMap(tempoEvents, division) {
+    const sorted = [...tempoEvents].sort((left, right) => left.tick - right.tick);
+    const map = [];
+    let secondsAtTick = 0;
+    let previousTick = 0;
+    let previousMicrosPerQuarter = 5e5;
+    for (const entry of sorted) {
+      secondsAtTick += (entry.tick - previousTick) * previousMicrosPerQuarter / division / 1e6;
+      map.push({ tick: entry.tick, microsecondsPerQuarter: entry.microsecondsPerQuarter, secondsAtTick });
+      previousTick = entry.tick;
+      previousMicrosPerQuarter = entry.microsecondsPerQuarter;
+    }
+    if (!map.length) {
+      map.push({ tick: 0, microsecondsPerQuarter: 5e5, secondsAtTick: 0 });
+    }
+    return map;
+  }
+  function tickToSeconds(tick, tempoMap, division) {
+    let applicable = tempoMap[0];
+    for (const entry of tempoMap) {
+      if (entry.tick <= tick) applicable = entry;
+      else break;
+    }
+    return applicable.secondsAtTick + (tick - applicable.tick) * applicable.microsecondsPerQuarter / division / 1e6;
+  }
+  function pairNoteEvents(rawEvents, programTimeline, controllerTimeline, pitchBendTimeline, rpnTimeline, tempoMap, division) {
+    const activeNotes = {};
+    const result = [];
+    for (const event of rawEvents) {
+      if (event.type === "noteOn") {
+        const key = `${event.channel}:${event.note}`;
+        (activeNotes[key] ?? (activeNotes[key] = [])).push(event);
+      }
+      if (event.type === "noteOff") {
+        const key = `${event.channel}:${event.note}`;
+        const queue = activeNotes[key];
+        if (!queue || !queue.length) continue;
+        const noteOn = queue.shift();
+        const channel = noteOn.channel;
+        const program = channel === 9 ? 0 : getProgramAtTick(programTimeline[channel], noteOn.tick);
+        const channelControllers = controllerTimeline[channel];
+        const channelRpn = rpnTimeline[channel];
+        result.push({
+          trackIndex: noteOn.trackIndex,
+          channel,
+          note: noteOn.note,
+          velocity: noteOn.velocity,
+          program,
+          bankMsb: getControlValueAtTick(channelControllers?.[0], 0, noteOn.tick, 0),
+          modulation: getControlValueAtTick(channelControllers?.[1], 1, noteOn.tick, 0),
+          bankLsb: getControlValueAtTick(channelControllers?.[32], 32, noteOn.tick, 0),
+          dataEntryMsb: getControlValueAtTick(channelControllers?.[6], 6, noteOn.tick, 0),
+          channelVolume: getControlValueAtTick(channelControllers?.[7], 7, noteOn.tick, 100),
+          expression: getControlValueAtTick(channelControllers?.[11], 11, noteOn.tick, 127),
+          pan: getControlValueAtTick(channelControllers?.[10], 10, noteOn.tick, 64),
+          sostenuto: getControlValueAtTick(channelControllers?.[66], 66, noteOn.tick, 0),
+          softPedal: getControlValueAtTick(channelControllers?.[67], 67, noteOn.tick, 0),
+          resonance: getControlValueAtTick(channelControllers?.[71], 71, noteOn.tick, 64),
+          releaseTime: getControlValueAtTick(channelControllers?.[72], 72, noteOn.tick, 64),
+          attackTime: getControlValueAtTick(channelControllers?.[73], 73, noteOn.tick, 64),
+          brightness: getControlValueAtTick(channelControllers?.[74], 74, noteOn.tick, 64),
+          reverbSend: getControlValueAtTick(channelControllers?.[91], 91, noteOn.tick, 0),
+          tremoloDepth: getControlValueAtTick(channelControllers?.[92], 92, noteOn.tick, 0),
+          chorusSend: getControlValueAtTick(channelControllers?.[93], 93, noteOn.tick, 0),
+          celesteDepth: getControlValueAtTick(channelControllers?.[94], 94, noteOn.tick, 0),
+          nrpnLsb: getControlValueAtTick(channelControllers?.[98], 98, noteOn.tick, 0),
+          nrpnMsb: getControlValueAtTick(channelControllers?.[99], 99, noteOn.tick, 0),
+          rpnLsb: getControlValueAtTick(channelControllers?.[100], 100, noteOn.tick, 127),
+          rpnMsb: getControlValueAtTick(channelControllers?.[101], 101, noteOn.tick, 127),
+          pitchBendSensitivity: getRpnWriteValueAtTick(channelRpn, "0:0", noteOn.tick, 2),
+          pitchBendValue: getPitchBendAtTick(pitchBendTimeline[channel], noteOn.tick),
+          fineTuneSemitones: getRpnFineTuneAtTick(channelRpn, noteOn.tick),
+          coarseTuneSemitones: getRpnCoarseTuneAtTick(channelRpn, noteOn.tick),
+          start: tickToSeconds(noteOn.tick, tempoMap, division),
+          duration: Math.max(0.04, tickToSeconds(event.tick, tempoMap, division) - tickToSeconds(noteOn.tick, tempoMap, division))
+        });
+      }
+    }
+    return result.sort((left, right) => left.start - right.start);
+  }
+  function buildInfoEvents(rawEvents, tempoMap, division) {
+    const infoEvents = [];
+    for (const event of rawEvents) {
+      const start = tickToSeconds(event.tick, tempoMap, division);
+      if (event.type === "program") {
+        infoEvents.push({ type: "program", trackIndex: event.trackIndex, start, channel: event.channel, program: event.program });
+      } else if (event.type === "controlChange") {
+        infoEvents.push({
+          type: "controlChange",
+          trackIndex: event.trackIndex,
+          start,
+          channel: event.channel,
+          controller: event.controller,
+          value: event.value
+        });
+      } else if (event.type === "lyric" || event.type === "text" || event.type === "copyright" || event.type === "trackName" || event.type === "instrumentName") {
+        infoEvents.push({ type: event.type, trackIndex: event.trackIndex, start, label: event.text, text: event.text });
+      } else if (event.type === "timeSignature") {
+        infoEvents.push({
+          type: "timeSignature",
+          trackIndex: event.trackIndex,
+          start,
+          label: `${event.numerator}/${event.denominator}`
+        });
+      } else if (event.type === "keySignature") {
+        infoEvents.push({ type: "keySignature", trackIndex: event.trackIndex, start, label: `${event.sharpsFlats}/${event.scale}` });
+      } else if (event.type === "sequencerSpecific") {
+        infoEvents.push({ type: "sequencerSpecific", trackIndex: event.trackIndex, start, label: event.dataHex });
+      }
+    }
+    return infoEvents;
+  }
+  function parseMidiFile(input) {
+    var _a4, _b, _c, _d;
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    const reader = createReader(bytes);
+    const headerId = readAscii(reader, 4);
+    if (headerId !== "MThd") {
+      throw new Error("unsupported midi file");
+    }
+    const headerLength = readU32(reader);
+    const format = readU16(reader);
+    const trackCount = readU16(reader);
+    const division = readU16(reader);
+    if (headerLength > 6) reader.position += headerLength - 6;
+    const tracks = [];
+    for (let trackIndex = 0; trackIndex < trackCount; trackIndex += 1) {
+      tracks.push(parseTrack(reader, trackIndex));
+    }
+    let rawEvents = [];
+    const trackSummaries = [];
+    for (const track of tracks) {
+      rawEvents = rawEvents.concat(track.events);
+      trackSummaries.push(track.summary);
+    }
+    rawEvents.sort((left, right) => left.tick !== right.tick ? left.tick - right.tick : 0);
+    const tempoEvents = [{ tick: 0, microsecondsPerQuarter: 5e5 }];
+    const programTimeline = {};
+    const controllerTimeline = {};
+    const pitchBendTimeline = {};
+    const textMetadata = { copyright: [], text: [], instrument: [] };
+    const rpnTimeline = {};
+    for (const event of rawEvents) {
+      if (event.type === "tempo") {
+        tempoEvents.push({ tick: event.tick, microsecondsPerQuarter: event.microsecondsPerQuarter });
+      }
+      if (event.type === "program") {
+        (programTimeline[_a4 = event.channel] ?? (programTimeline[_a4] = [])).push({ tick: event.tick, program: event.program });
+      }
+      if (event.type === "pitchBend") {
+        (pitchBendTimeline[_b = event.channel] ?? (pitchBendTimeline[_b] = [])).push({ tick: event.tick, value: event.value });
+      }
+      if (event.type === "controlChange" && [0, 1, 6, 7, 10, 11, 32, 66, 67, 71, 72, 73, 74, 91, 92, 93, 94, 98, 99, 100, 101, 121].includes(event.controller)) {
+        const channelMap = controllerTimeline[_c = event.channel] ?? (controllerTimeline[_c] = {});
+        (channelMap[_d = event.controller] ?? (channelMap[_d] = [])).push({ tick: event.tick, value: event.value });
+      }
+      if (event.type === "copyright") textMetadata.copyright.push(event.text);
+      if (event.type === "text") textMetadata.text.push(event.text);
+      if (event.type === "instrumentName") textMetadata.instrument.push({ trackIndex: event.trackIndex, text: event.text });
+    }
+    buildRpnTimeline(rawEvents, rpnTimeline);
+    const tempoMap = buildTempoMap(tempoEvents, division);
+    const noteEvents = pairNoteEvents(rawEvents, programTimeline, controllerTimeline, pitchBendTimeline, rpnTimeline, tempoMap, division);
+    const infoEvents = buildInfoEvents(rawEvents, tempoMap, division);
+    const duration = Math.max(
+      0.1,
+      Math.max(
+        noteEvents.reduce((max, event) => Math.max(max, event.start + event.duration), 0),
+        infoEvents.reduce((max, event) => Math.max(max, event.start), 0)
+      )
+    );
+    return {
+      format,
+      trackCount,
+      division,
+      duration,
+      events: noteEvents,
+      infoEvents,
+      trackSummaries,
+      textMetadata,
+      tempoMap
+    };
+  }
+
+  // src/sample-bank.ts
+  var WAVEFORM_DEFS = {
+    sine: { baseGain: 0.24 },
+    square: { baseGain: 0.18 },
+    triangle: { baseGain: 0.22 },
+    sawtooth: { baseGain: 0.15 }
+  };
+  var DRUM_WAVEFORM_DEFS = {
+    42: { waveform: "square", frequencyHz: 820, baseGain: 0.2 },
+    // closed hi-hat
+    46: { waveform: "sawtooth", frequencyHz: 640, baseGain: 0.22 },
+    // open hi-hat
+    49: { waveform: "sawtooth", frequencyHz: 420, baseGain: 0.3 },
+    // crash cymbal
+    51: { waveform: "sawtooth", frequencyHz: 500, baseGain: 0.26 },
+    // ride cymbal
+    54: { waveform: "triangle", frequencyHz: 900, baseGain: 0.2 },
+    // tambourine
+    69: { waveform: "triangle", frequencyHz: 700, baseGain: 0.24 }
+    // cabasa
+  };
+  var DRUM_FALLBACK_MAP = {
+    35: 49,
+    36: 49,
+    38: 54,
+    40: 54,
+    41: 51,
+    42: 42,
+    43: 51,
+    44: 42,
+    45: 51,
+    46: 46,
+    47: 51,
+    48: 51,
+    49: 49,
+    50: 51,
+    51: 51,
+    52: 49,
+    53: 51,
+    54: 54,
+    55: 49,
+    56: 54,
+    57: 49,
+    58: 69,
+    59: 51,
+    60: 69,
+    61: 69,
+    62: 69,
+    63: 69,
+    64: 69,
+    65: 54,
+    66: 54,
+    67: 54,
+    68: 54,
+    69: 69
+  };
+  function resolveDrumWaveform(note) {
+    const direct = DRUM_WAVEFORM_DEFS[note];
+    if (direct) return direct;
+    const mapped = DRUM_FALLBACK_MAP[note];
+    if (mapped !== void 0 && DRUM_WAVEFORM_DEFS[mapped]) return DRUM_WAVEFORM_DEFS[mapped];
+    const available = Object.keys(DRUM_WAVEFORM_DEFS).map(Number).sort((left, right) => Math.abs(left - note) - Math.abs(right - note));
+    return DRUM_WAVEFORM_DEFS[available[0]];
+  }
+  function normalizeTrackSoundChoice(choice) {
+    if (choice && typeof choice === "object") {
+      return {
+        mode: "drumkit",
+        program: 0,
+        waveform: "sine",
+        drumNote: choice.drumNote,
+        drumMap: { ...choice.drumMap }
+      };
+    }
+    if (choice === "drumkit") {
+      return { mode: "drumkit", program: 0, waveform: "sine", drumNote: null, drumMap: {} };
+    }
+    if (typeof choice === "string" && choice.startsWith("program:")) {
+      return { mode: "program", program: Number(choice.split(":")[1]) || 50, waveform: "sine", drumNote: null, drumMap: {} };
+    }
+    if (typeof choice === "string" && choice.startsWith("wave:")) {
+      const waveform = choice.split(":")[1] || "sine";
+      return { mode: "wave", program: 50, waveform, drumNote: null, drumMap: {} };
+    }
+    return { mode: "program", program: 50, waveform: "sine", drumNote: null, drumMap: {} };
+  }
+  function resolvePlaybackAssignment(event, trackSoundMap, profile = "gm") {
+    const override = trackSoundMap[event.trackIndex];
+    const isPercussion = isPercussionEvent(event, profile);
+    const pitchBendSemitones = pitchBendValueToSemitones(event.pitchBendValue, event.pitchBendSensitivity);
+    const tuning = { coarseTuneSemitones: event.coarseTuneSemitones, fineTuneSemitones: event.fineTuneSemitones, pitchBendSemitones };
+    if (override !== void 0) {
+      const normalized = normalizeTrackSoundChoice(override);
+      if (normalized.mode === "drumkit") {
+        const sourceNote = event.note;
+        const mappedNote = normalized.drumMap[sourceNote] ?? normalized.drumNote ?? sourceNote;
+        const drum = resolveDrumWaveform(mappedNote);
+        return { mode: "wave", waveform: drum.waveform, frequencyHz: drum.frequencyHz, baseGain: drum.baseGain };
+      }
+      const waveform = normalized.mode === "wave" ? normalized.waveform : "sine";
+      return {
+        mode: "wave",
+        waveform,
+        frequencyHz: midiNoteToFrequencyHz(event.note) * semitoneAdjustmentMultiplier(tuning),
+        baseGain: WAVEFORM_DEFS[waveform].baseGain
+      };
+    }
+    if (isPercussion) {
+      const drum = resolveDrumWaveform(event.note);
+      return { mode: "wave", waveform: drum.waveform, frequencyHz: drum.frequencyHz, baseGain: drum.baseGain };
+    }
+    return {
+      mode: "wave",
+      waveform: "sine",
+      frequencyHz: midiNoteToFrequencyHz(event.note) * semitoneAdjustmentMultiplier(tuning),
+      baseGain: WAVEFORM_DEFS.sine.baseGain
+    };
+  }
+  function semitoneAdjustmentMultiplier(tuning) {
+    const total = (tuning.coarseTuneSemitones ?? 0) + (tuning.fineTuneSemitones ?? 0) + (tuning.pitchBendSemitones ?? 0);
+    return Math.pow(2, total / 12);
+  }
+
+  // src/engine.ts
+  var MIN_ATTACK_SECONDS2 = 5e-3;
+  var MIN_RELEASE_SECONDS = 0.03;
+  function createSongNoteScheduler(audioContext, song, options = {}) {
+    const trackSoundMap = options.trackSoundMap ?? {};
+    const profile = options.profile ?? "gm";
+    const startAt = options.startAt ?? audioContext.currentTime;
+    const destination = options.destination ?? audioContext.destination;
+    const familyContext = {
+      song,
+      trackSoundMap,
+      profile,
+      startAt,
+      tuningProfileByTrack: options.tuningProfileByTrack,
+      destination
+    };
+    const familyCache = /* @__PURE__ */ new Map();
+    function scheduleNote(event) {
+      const assignment = resolvePlaybackAssignment(event, trackSoundMap, profile);
+      const when = Math.max(startAt + event.start, audioContext.currentTime);
+      const stopAt = when + Math.max(0.04, event.duration);
+      if (assignment.mode === "silent") {
+        return { event, startTime: when, stopTime: stopAt, assignment, source: null };
+      }
+      const familyVoice = resolveInstrumentFamilyVoice(event, trackSoundMap, profile);
+      if (familyVoice) {
+        const shiftedEvent = { ...event, start: event.start + startAt };
+        return familyVoice.schedule(audioContext, event, shiftedEvent, assignment, familyContext, familyCache);
+      }
+      const gainNode = audioContext.createGain();
+      gainNode.connect(destination);
+      const oscillator = audioContext.createOscillator();
+      oscillator.type = assignment.waveform;
+      oscillator.frequency.setValueAtTime(assignment.frequencyHz, when);
+      oscillator.connect(gainNode);
+      const baseGain = assignment.baseGain;
+      const velocityScale = Math.max(0.08, Math.min(1, event.velocity / 110));
+      const volumeScale = Math.max(0, Math.min(1, event.channelVolume / 127));
+      const dynamicGain = baseGain * velocityScale * volumeScale;
+      const attack = MIN_ATTACK_SECONDS2;
+      const release = MIN_RELEASE_SECONDS;
+      gainNode.gain.setValueAtTime(1e-4, when);
+      gainNode.gain.linearRampToValueAtTime(dynamicGain, when + attack);
+      gainNode.gain.setValueAtTime(dynamicGain, Math.max(when + attack, stopAt - release));
+      gainNode.gain.exponentialRampToValueAtTime(1e-4, stopAt);
+      oscillator.start(when);
+      oscillator.stop(stopAt + 0.02);
+      return { event, startTime: when, stopTime: stopAt, assignment, source: oscillator, gainNode };
+    }
+    return { startAt, scheduleNote };
+  }
+
+  // src/song-scheduler.ts
+  var DEFAULT_LOOKAHEAD_SECONDS = 3;
+  var DEFAULT_TICK_INTERVAL_MS = 100;
+  var RELEASE_MARGIN_SECONDS = 0.1;
+  var STOP_FADE_SECONDS = 0.015;
+  function disconnect(node) {
+    try {
+      node?.disconnect?.();
+    } catch {
+    }
+  }
+  function voiceEndTime(voice) {
+    return voice.stopTime + RELEASE_MARGIN_SECONDS;
+  }
+  function releaseVoice(voice) {
+    disconnect(voice.gainNode);
+    if (voice.pianoVoice) {
+      disconnect(voice.pianoVoice.noteGain);
+      disconnect(voice.pianoVoice.hammerTransient?.gain);
+    }
+  }
+  function fadeOut(param, now, alreadySounding) {
+    try {
+      param.cancelScheduledValues?.(now);
+      if (alreadySounding) {
+        param.setValueAtTime(param.value, now);
+        param.linearRampToValueAtTime(1e-4, now + STOP_FADE_SECONDS);
+      } else {
+        param.setValueAtTime(0, now);
+      }
+    } catch {
+    }
+  }
+  function silenceVoice(voice, now) {
+    const alreadySounding = voice.startTime <= now;
+    const stopAt = now + STOP_FADE_SECONDS;
+    if (voice.gainNode) fadeOut(voice.gainNode.gain, now, alreadySounding);
+    try {
+      voice.source?.stop(stopAt);
+    } catch {
+    }
+    if (voice.pianoVoice) {
+      fadeOut(voice.pianoVoice.noteGain.gain, now, alreadySounding);
+      for (const partial of voice.pianoVoice.oscillators) {
+        try {
+          partial.oscillator.stop(stopAt);
+        } catch {
+        }
+      }
+      try {
+        voice.pianoVoice.hammerTransient?.noiseSource.stop(now);
+      } catch {
+      }
+    }
+  }
+  function startSongScheduler(audioContext, song, options = {}) {
+    const lookaheadSeconds = Math.max(0.05, options.lookaheadSeconds ?? DEFAULT_LOOKAHEAD_SECONDS);
+    const tickIntervalMs = Math.max(1, options.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS);
+    const { startAt, scheduleNote } = createSongNoteScheduler(audioContext, song, options);
+    const pending = [...song.events].sort((left, right) => left.start - right.start);
+    let nextIndex = 0;
+    let activeVoices = [];
+    let peakActiveVoiceCount = 0;
+    let stopped = false;
+    let ended = false;
+    let timer = null;
+    function clearTimer() {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }
+    function pump() {
+      if (stopped || ended) return 0;
+      const now = audioContext.currentTime;
+      if (activeVoices.length > 0) {
+        const stillActive = [];
+        for (const voice of activeVoices) {
+          if (voiceEndTime(voice) < now) releaseVoice(voice);
+          else stillActive.push(voice);
+        }
+        activeVoices = stillActive;
+      }
+      const horizon = now + lookaheadSeconds;
+      let scheduledNow = 0;
+      while (nextIndex < pending.length && startAt + pending[nextIndex].start < horizon) {
+        const voice = scheduleNote(pending[nextIndex]);
+        nextIndex += 1;
+        scheduledNow += 1;
+        if (voice.assignment.mode !== "silent") activeVoices.push(voice);
+      }
+      if (activeVoices.length > peakActiveVoiceCount) peakActiveVoiceCount = activeVoices.length;
+      if (nextIndex >= pending.length && activeVoices.length === 0) {
+        ended = true;
+        clearTimer();
+        options.onEnded?.();
+      }
+      return scheduledNow;
+    }
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      clearTimer();
+      const now = audioContext.currentTime;
+      const silenced = activeVoices;
+      activeVoices = [];
+      for (const voice of silenced) silenceVoice(voice, now);
+      if (silenced.length === 0) return;
+      if (options.manual || typeof setTimeout !== "function") {
+        return;
+      }
+      setTimeout(() => {
+        for (const voice of silenced) releaseVoice(voice);
+      }, (STOP_FADE_SECONDS + RELEASE_MARGIN_SECONDS) * 1e3);
+    }
+    pump();
+    if (!options.manual && !ended) {
+      timer = setInterval(pump, tickIntervalMs);
+    }
+    return {
+      startAt,
+      totalNoteCount: pending.length,
+      getScheduledNoteCount: () => nextIndex,
+      getActiveVoices: () => activeVoices,
+      getPeakActiveVoiceCount: () => peakActiveVoiceCount,
+      pump,
+      stop,
+      isFinished: () => stopped || ended
+    };
+  }
+
+  // docs-src/tuning-demo.ts
+  function log(message) {
+    const pane = document.getElementById("log");
+    if (pane) {
+      pane.textContent += message + "\n";
+      pane.scrollTop = pane.scrollHeight;
+    }
+    console.log("[tuning demo]", message);
+  }
+  var sharedAudioContext = null;
+  function getAudioContext() {
+    if (!sharedAudioContext) sharedAudioContext = new AudioContext();
+    return sharedAudioContext;
+  }
+  var activeScheduler = null;
+  function makeNoteEvent(overrides) {
+    return {
+      trackIndex: 0,
+      channel: 0,
+      note: 60,
+      velocity: 100,
+      program: 0,
+      bankMsb: 0,
+      bankLsb: 0,
+      dataEntryMsb: 0,
+      channelVolume: 100,
+      expression: 127,
+      pan: 64,
+      sostenuto: 0,
+      softPedal: 0,
+      resonance: 64,
+      releaseTime: 64,
+      attackTime: 64,
+      brightness: 64,
+      reverbSend: 0,
+      tremoloDepth: 0,
+      chorusSend: 0,
+      celesteDepth: 0,
+      modulation: 0,
+      nrpnLsb: 0,
+      nrpnMsb: 0,
+      rpnLsb: 127,
+      rpnMsb: 127,
+      pitchBendSensitivity: 2,
+      pitchBendValue: 8192,
+      fineTuneSemitones: 0,
+      coarseTuneSemitones: 0,
+      start: 0,
+      duration: 0.55,
+      ...overrides
+    };
+  }
+  function buildDemoPhrase(trackIndex) {
+    const notes = [36, 43, 48, 52, 55, 60, 64, 67, 72, 76, 79, 84, 91, 96];
+    return notes.map((note, index) => makeNoteEvent({ trackIndex, note, start: index * 0.35, duration: 0.5 }));
+  }
+  function makeDemoSong(trackIndex) {
+    const events = buildDemoPhrase(trackIndex);
+    const duration = events.reduce((m, e) => Math.max(m, e.start + e.duration), 0) + 1.5;
+    return {
+      format: 1,
+      trackCount: 1,
+      division: 480,
+      duration,
+      events,
+      infoEvents: [],
+      trackSummaries: [
+        {
+          index: trackIndex,
+          name: "Tuning demo phrase",
+          hasPlayableNotes: true,
+          noteCount: events.length,
+          lyricCount: 0,
+          programCount: 1,
+          controlChangeCount: 0,
+          tempoCount: 0,
+          sysexCount: 0,
+          metaCount: 0,
+          programValues: [0],
+          controlNumbers: [],
+          descriptions: []
+        }
+      ],
+      textMetadata: { copyright: [], text: [], instrument: [] },
+      tempoMap: []
+    };
+  }
+  var NAMED_PRESETS = {
+    pristine: PRISTINE_TUNING_PROFILE,
+    honkyTonk: HONKY_TONK_TUNING_PROFILE,
+    badlyOutOfTuneSaloon: BADLY_OUT_OF_TUNE_SALOON_PROFILE,
+    mostlyFineOneWeakString: MOSTLY_FINE_ONE_WEAK_STRING_PROFILE
+  };
+  var DRIFT_CURVES = {
+    none: void 0,
+    flatBass: SLIGHTLY_FLAT_BASS_CURVE,
+    sharpTreble: SLIGHTLY_SHARP_TREBLE_CURVE,
+    uneven: UNEVEN_REGISTER_DRIFT_CURVE
+  };
+  function els() {
+    return {
+      trackSelect: document.getElementById("tuning-track-select"),
+      presetSelect: document.getElementById("tuning-preset-select"),
+      referenceSelect: document.getElementById("tuning-reference-select"),
+      driftSelect: document.getElementById("tuning-drift-select"),
+      wireBias: document.getElementById("tuning-wire-bias"),
+      wireBiasVal: document.getElementById("tuning-wire-bias-val"),
+      wobbleDepth: document.getElementById("tuning-wobble-depth"),
+      wobbleDepthVal: document.getElementById("tuning-wobble-depth-val"),
+      stretch: document.getElementById("tuning-stretch"),
+      stretchVal: document.getElementById("tuning-stretch-val"),
+      missingString: document.getElementById("tuning-missing-string"),
+      lostGrip: document.getElementById("tuning-lost-grip"),
+      lostGripVal: document.getElementById("tuning-lost-grip-val"),
+      hammerFelt: document.getElementById("tuning-hammer-felt"),
+      playPristine: document.getElementById("btn-tuning-play-pristine"),
+      playFault: document.getElementById("btn-tuning-play-fault"),
+      summary: document.getElementById("tuning-profile-summary")
+    };
+  }
+  function currentTrackIndex(loadedSong) {
+    const e = els();
+    if (!loadedSong || e.trackSelect.value === "demo-phrase") return 0;
+    return Number(e.trackSelect.value);
+  }
+  function buildProfileFromControls() {
+    const e = els();
+    if (e.presetSelect.value !== "custom") {
+      return NAMED_PRESETS[e.presetSelect.value] ?? PRISTINE_TUNING_PROFILE;
+    }
+    const referenceValue = e.referenceSelect.value;
+    const referencePitch = referenceValue === "a440" ? void 0 : referenceValue;
+    const biasCents = Number(e.wireBias.value);
+    const wobbleDepthCents = Number(e.wobbleDepth.value);
+    const stretchMultiplier = Number(e.stretch.value);
+    const missingStringCount = e.missingString.checked ? 1 : 0;
+    const lostGripExtraCents = Number(e.lostGrip.value);
+    const missingFelt = e.hammerFelt.checked;
+    const profile = {
+      label: "Custom",
+      referencePitch,
+      registerDriftCurve: DRIFT_CURVES[e.driftSelect.value],
+      wireTension: biasCents !== 0 || wobbleDepthCents > 0 ? { biasCents, wobbleDepthCents, wobbleRateHz: 4.5 } : void 0,
+      stretchMultiplier: stretchMultiplier !== 1 ? stretchMultiplier : void 0,
+      unisonFault: missingStringCount > 0 || lostGripExtraCents > 0 ? { missingStringCount, lostGripExtraCents } : void 0,
+      hammerFelt: missingFelt ? { missingFelt: true } : void 0
+    };
+    return profile;
+  }
+  function describeProfile(profile) {
+    if (profile === PRISTINE_TUNING_PROFILE || !profile.referencePitch && !profile.registerDriftCurve && !profile.wireTension && !profile.stretchMultiplier && !profile.unisonFault && !profile.hammerFelt) {
+      return "Pristine: A440, no faults.";
+    }
+    const parts = [];
+    if (profile.referencePitch) {
+      const label = typeof profile.referencePitch === "object" ? `${profile.referencePitch.hz} Hz (custom)` : REFERENCE_PITCH_PRESETS[profile.referencePitch].label;
+      parts.push(`reference pitch: ${label}`);
+    }
+    if (profile.registerDriftCurve) parts.push(`register drift curve (${profile.registerDriftCurve.length} breakpoints)`);
+    if (profile.wireTension) {
+      parts.push(`wire bias ${profile.wireTension.biasCents > 0 ? "+" : ""}${profile.wireTension.biasCents}\xA2${profile.wireTension.wobbleDepthCents ? `, wobble \xB1${profile.wireTension.wobbleDepthCents}\xA2` : ""}`);
+    }
+    if (profile.stretchMultiplier !== void 0) parts.push(`stretch x${profile.stretchMultiplier}`);
+    if (profile.unisonFault?.missingStringCount) parts.push(`${profile.unisonFault.missingStringCount} missing string(s)`);
+    if (profile.unisonFault?.lostGripExtraCents) parts.push(`lost-grip string +${profile.unisonFault.lostGripExtraCents}\xA2`);
+    if (profile.hammerFelt?.missingFelt) parts.push("hammer felt missing");
+    return parts.length > 0 ? parts.join("; ") : "Pristine: A440, no faults.";
+  }
+  async function playWithProfile(profile, loadedSongGetter, label) {
+    try {
+      const ctx = getAudioContext();
+      await ctx.resume();
+      activeScheduler?.stop();
+      const loadedSong = loadedSongGetter();
+      const trackIndex = currentTrackIndex(loadedSong);
+      const song = loadedSong && els().trackSelect.value !== "demo-phrase" ? loadedSong : makeDemoSong(trackIndex);
+      log(`--- ${label}: ${profile ? describeProfile(profile) : "Pristine: A440, no faults."} ---`);
+      activeScheduler = startSongScheduler(ctx, song, {
+        profile: "gm",
+        tuningProfileByTrack: profile ? { [trackIndex]: profile } : void 0
+      });
+      log(`  scheduling ${activeScheduler.totalNoteCount} voice(s) on track ${trackIndex}.`);
+    } catch (error) {
+      log(`ERROR: ${error.message}`);
+      console.error(error);
+    }
+  }
+  function updateLiveLabels() {
+    const e = els();
+    e.wireBiasVal.textContent = `${Number(e.wireBias.value) > 0 ? "+" : ""}${e.wireBias.value}\xA2`;
+    e.wobbleDepthVal.textContent = `\xB1${e.wobbleDepth.value}\xA2`;
+    e.stretchVal.textContent = `x${Number(e.stretch.value).toFixed(2)}`;
+    e.lostGripVal.textContent = `+${e.lostGrip.value}\xA2`;
+    e.summary.textContent = describeProfile(buildProfileFromControls());
+  }
+  function refreshTuningDemoTrackList(loadedSong) {
+    const { trackSelect } = els();
+    trackSelect.innerHTML = "";
+    const demoOption = document.createElement("option");
+    demoOption.value = "demo-phrase";
+    demoOption.textContent = "Built-in demo phrase (no song loaded, or pick this to ignore the loaded one)";
+    trackSelect.appendChild(demoOption);
+    if (loadedSong) {
+      for (const summary of loadedSong.trackSummaries) {
+        if (!summary.hasPlayableNotes) continue;
+        const option = document.createElement("option");
+        option.value = String(summary.index);
+        option.textContent = `Track ${summary.index + 1}: ${summary.name || "(unnamed)"} (${summary.noteCount} notes)`;
+        trackSelect.appendChild(option);
+      }
+    }
+  }
+  function initTuningDemo(getLoadedSong) {
+    const e = els();
+    refreshTuningDemoTrackList(getLoadedSong());
+    e.presetSelect.addEventListener("change", () => {
+      const isCustom = e.presetSelect.value === "custom";
+      for (const control of [e.referenceSelect, e.driftSelect, e.wireBias, e.wobbleDepth, e.stretch, e.missingString, e.lostGrip, e.hammerFelt]) {
+        control.disabled = !isCustom;
+      }
+      updateLiveLabels();
+    });
+    for (const control of [e.wireBias, e.wobbleDepth, e.stretch, e.lostGrip, e.missingString, e.hammerFelt, e.driftSelect, e.referenceSelect]) {
+      control.addEventListener("input", updateLiveLabels);
+    }
+    e.playPristine.addEventListener("click", () => void playWithProfile(PRISTINE_TUNING_PROFILE, getLoadedSong, "A: Pristine"));
+    e.playFault.addEventListener("click", () => void playWithProfile(buildProfileFromControls(), getLoadedSong, "B: With fault profile"));
+    updateLiveLabels();
+    log("Tuning-fault demo ready: pick a track/preset/sliders, then A/B with the two buttons.");
+  }
+
+  // docs-src/families/piano.ts
+  function log2(message) {
+    const pane = document.getElementById("log");
+    pane.textContent += message + "\n";
+    pane.scrollTop = pane.scrollHeight;
+    console.log("[piano family demo]", message);
+  }
+  var sharedAudioContext2 = null;
+  function watchContext(ctx) {
+    const pane = document.getElementById("piano-diagnostics");
+    if (!pane || pane.dataset.watching) return;
+    pane.dataset.watching = "1";
+    const t0 = performance.now();
+    const note = (msg) => {
+      const line = `[diag +${((performance.now() - t0) / 1e3).toFixed(2)}s] ${msg}`;
+      console.log(line);
+      pane.textContent += line + "\n";
+      pane.scrollTop = pane.scrollHeight;
+    };
+    note(`AudioContext created, initial state=${ctx.state}, sampleRate=${ctx.sampleRate}`);
+    ctx.addEventListener("statechange", () => note(`AudioContext state changed -> ${ctx.state} (ctx.currentTime=${ctx.currentTime.toFixed(3)})`));
+    let lastState = ctx.state;
+    setInterval(() => {
+      if (ctx.state !== lastState) {
+        note(`(poll) state drifted ${lastState} -> ${ctx.state} without a statechange event firing`);
+        lastState = ctx.state;
+      }
+      const live = document.getElementById("piano-diagnostics-live");
+      if (live) live.textContent = `AudioContext: state=${ctx.state}  currentTime=${ctx.currentTime.toFixed(2)}s  wallClock=+${((performance.now() - t0) / 1e3).toFixed(1)}s`;
+    }, 200);
+  }
+  function getAudioContext2() {
+    if (!sharedAudioContext2) {
+      sharedAudioContext2 = new AudioContext();
+      watchContext(sharedAudioContext2);
+    }
+    return sharedAudioContext2;
+  }
+  var activeScheduler2 = null;
+  function makeNoteEvent2(overrides) {
+    return {
+      trackIndex: 0,
+      channel: 0,
+      note: 60,
+      velocity: 100,
+      program: 0,
+      bankMsb: 0,
+      bankLsb: 0,
+      dataEntryMsb: 0,
+      channelVolume: 100,
+      expression: 127,
+      pan: 64,
+      sostenuto: 0,
+      softPedal: 0,
+      resonance: 64,
+      releaseTime: 64,
+      attackTime: 64,
+      brightness: 64,
+      reverbSend: 0,
+      tremoloDepth: 0,
+      chorusSend: 0,
+      celesteDepth: 0,
+      modulation: 0,
+      nrpnLsb: 0,
+      nrpnMsb: 0,
+      rpnLsb: 127,
+      rpnMsb: 127,
+      pitchBendSensitivity: 2,
+      pitchBendValue: 8192,
+      fineTuneSemitones: 0,
+      coarseTuneSemitones: 0,
+      start: 0,
+      duration: 0.8,
+      ...overrides
+    };
+  }
+  function makeSong(events, infoEvents = [], duration = 8) {
+    return {
+      format: 1,
+      trackCount: 1,
+      division: 480,
+      duration,
+      trackSummaries: [],
+      textMetadata: { copyright: [], text: [], instrument: [] },
+      tempoMap: [],
+      events,
+      infoEvents
+    };
+  }
+  function resumeWithTimeout(ctx, timeoutMs = 400) {
+    if (ctx.state === "running") return Promise.resolve();
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      ctx.resume().then(done, done);
+      const start = performance.now();
+      const poll = () => {
+        if (settled) return;
+        if (ctx.state === "running" || performance.now() - start > timeoutMs) {
+          done();
+          return;
+        }
+        setTimeout(poll, 25);
+      };
+      poll();
+    });
+  }
+  async function playSong(song, label, trackSoundMap = {}) {
+    const ctx = getAudioContext2();
+    await resumeWithTimeout(ctx);
+    activeScheduler2?.stop();
+    log2(`--- Playing: ${label} ---`);
+    const scheduler = startSongScheduler(ctx, song, {
+      profile: "gm",
+      trackSoundMap,
+      onEnded: () => log2(`  finished: ${label}`)
+    });
+    activeScheduler2 = scheduler;
+    const pianoVoiceCount = scheduler.getActiveVoices().filter((v) => v.pianoVoice).length;
+    log2(
+      `  scheduling ${scheduler.totalNoteCount} voice(s) just-in-time: ${scheduler.getScheduledNoteCount()} queued for the first few seconds (${pianoVoiceCount} through the additive piano-timbre voice), the rest as playback reaches them.`
+    );
+  }
+  async function playPedalComparison(pedalDown) {
+    try {
+      const event = makeNoteEvent2({ program: 0, note: 48, velocity: 100, start: 0, duration: 0.5 });
+      const infoEvents = pedalDown ? [{ type: "controlChange", trackIndex: 0, start: 0, channel: 0, controller: 64, value: 127 }] : [];
+      const song = makeSong([event], infoEvents, 9);
+      await playSong(song, pedalDown ? "Sustain pedal DOWN (note rings past note-off)" : "Sustain pedal UP (note damps at note-off)");
+    } catch (error) {
+      log2(`ERROR: ${error.message}`);
+    }
+  }
+  async function playVelocityComparison(hard) {
+    try {
+      const event = makeNoteEvent2({ program: 0, note: 60, velocity: hard ? 125 : 25, start: 0, duration: 1.2 });
+      const song = makeSong([event], [], 4);
+      await playSong(song, hard ? "Hard strike (velocity 125) \u2014 brighter, more upper-partial energy" : "Soft strike (velocity 25) \u2014 duller");
+    } catch (error) {
+      log2(`ERROR: ${error.message}`);
+    }
+  }
+  async function playRegisterComparison(register) {
+    try {
+      const note = register === "bass" ? 33 : 96;
+      const event = makeNoteEvent2({ program: 0, note, velocity: 100, start: 0, duration: 1 });
+      const song = makeSong([event], [], 9);
+      const profile = getPianoRegisterProfile(note);
+      await playSong(
+        song,
+        `${register === "bass" ? "Bass" : "Treble"} register (note ${note}) \u2014 B=${profile.inharmonicityCoefficient}, decay=${profile.naturalDecaySeconds}s`
+      );
+    } catch (error) {
+      log2(`ERROR: ${error.message}`);
+    }
+  }
+  async function playRealSong(path, label, oscillatorOnly) {
+    const ctx = getAudioContext2();
+    const resumePromise = ctx.resume();
+    try {
+      log2(`Fetching ${path} ...`);
+      const response = await fetch(path);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const song = parseMidiFile(bytes);
+      log2(`  parsed ${song.events.length} notes, duration ${song.duration.toFixed(1)}s.`);
+      const trackSoundMap = {};
+      if (oscillatorOnly) {
+        for (const track of song.trackSummaries) trackSoundMap[track.index] = "wave:sine";
+      }
+      resumePromise.catch(() => {
+      });
+      await playSong(song, `${label}${oscillatorOnly ? " [OLD: flat oscillator, forced]" : " [NEW: additive piano timbre]"}`, trackSoundMap);
+    } catch (error) {
+      log2(`ERROR loading/playing ${path}: ${error.message}`);
+      console.error(error);
+    }
+  }
+  function wireButton(id, handler) {
+    const button = document.getElementById(id);
+    if (!button) return;
+    button.addEventListener("click", () => void handler());
+  }
+  function initPianoFamilyDemo() {
+    wireButton("btn-piano-pedal-down", () => playPedalComparison(true));
+    wireButton("btn-piano-pedal-up", () => playPedalComparison(false));
+    wireButton("btn-piano-velocity-soft", () => playVelocityComparison(false));
+    wireButton("btn-piano-velocity-hard", () => playVelocityComparison(true));
+    wireButton("btn-piano-register-bass", () => playRegisterComparison("bass"));
+    wireButton("btn-piano-register-treble", () => playRegisterComparison("treble"));
+    wireButton(
+      "btn-piano-song-old",
+      () => playRealSong("../assets/evening-star-march.mid", "Evening Star March (full piece)", true)
+    );
+    wireButton(
+      "btn-piano-song-new",
+      () => playRealSong("../assets/evening-star-march.mid", "Evening Star March (full piece)", false)
+    );
+    wireButton(
+      "btn-polka-song-old",
+      () => playRealSong("../assets/el-dorado-polka.mid", "El Dorado Polka (full piece)", true)
+    );
+    wireButton(
+      "btn-polka-song-new",
+      () => playRealSong("../assets/el-dorado-polka.mid", "El Dorado Polka (full piece)", false)
+    );
+  }
+
+  // docs-src/families/piano-charts.ts
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  function svgEl(tag, attrs) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, String(value));
+    return el;
+  }
+  function renderInharmonicityChart(container) {
+    const width = 640;
+    const height = 280;
+    const margin = { top: 20, right: 200, bottom: 36, left: 56 };
+    const plotW = width - margin.left - margin.right;
+    const plotH = height - margin.top - margin.bottom;
+    const fundamentalHz = 110;
+    const maxPartial = 12;
+    const registers = [
+      { label: "Bass (note 33)", note: 33, color: "#ff6b6b" },
+      { label: "Mid (note 60)", note: 60, color: "#ffd93d" },
+      { label: "Treble (note 96)", note: 96, color: "#6bcBef" }
+    ];
+    let maxDeviationPercent = 0;
+    const series = registers.map((register) => {
+      const profile = getPianoRegisterProfile(register.note);
+      const points = [];
+      for (let n = 1; n <= maxPartial; n += 1) {
+        const idealHz = n * fundamentalHz;
+        const stretchedHz = stretchedPartialFrequencyHz(fundamentalHz, n, profile.inharmonicityCoefficient);
+        const deviationPercent = (stretchedHz - idealHz) / idealHz * 100;
+        points.push({ n, deviationPercent });
+        maxDeviationPercent = Math.max(maxDeviationPercent, deviationPercent);
+      }
+      return { ...register, profile, points };
+    });
+    const svg = svgEl("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "img" });
+    svg.setAttribute("aria-label", "Stretched piano partials vs. ideal harmonic series, by register");
+    const x2 = (n) => margin.left + (n - 1) / (maxPartial - 1) * plotW;
+    const y = (deviationPercent) => margin.top + plotH - deviationPercent / (maxDeviationPercent * 1.1) * plotH;
+    svg.appendChild(svgEl("line", { x1: margin.left, y1: margin.top, x2: margin.left, y2: margin.top + plotH, stroke: "#555" }));
+    svg.appendChild(svgEl("line", { x1: margin.left, y1: margin.top + plotH, x2: margin.left + plotW, y2: margin.top + plotH, stroke: "#555" }));
+    svg.appendChild(
+      svgEl("line", { x1: margin.left, y1: y(0), x2: margin.left + plotW, y2: y(0), stroke: "#888", "stroke-dasharray": "4,3" })
+    );
+    const zeroLabel = svgEl("text", { x: margin.left + plotW + 6, y: y(0) + 4, fill: "#888", "font-size": 11 });
+    zeroLabel.textContent = "ideal (0%)";
+    svg.appendChild(zeroLabel);
+    for (const { label, points, color } of series) {
+      const path = points.map((p, i2) => `${i2 === 0 ? "M" : "L"} ${x2(p.n).toFixed(1)} ${y(p.deviationPercent).toFixed(1)}`).join(" ");
+      svg.appendChild(svgEl("path", { d: path, fill: "none", stroke: color, "stroke-width": 2 }));
+      for (const p of points) {
+        svg.appendChild(svgEl("circle", { cx: x2(p.n), cy: y(p.deviationPercent), r: 2.5, fill: color }));
+      }
+    }
+    series.forEach(({ label, color, profile }, i2) => {
+      const ly = margin.top + i2 * 20;
+      svg.appendChild(svgEl("rect", { x: margin.left + plotW + 10, y: ly - 9, width: 10, height: 10, fill: color }));
+      const text = svgEl("text", { x: margin.left + plotW + 24, y: ly, fill: "#ccc", "font-size": 11 });
+      text.textContent = `${label} (B=${profile.inharmonicityCoefficient})`;
+      svg.appendChild(text);
+    });
+    const xLabel = svgEl("text", { x: margin.left + plotW / 2, y: height - 6, fill: "#aaa", "font-size": 12, "text-anchor": "middle" });
+    xLabel.textContent = "Partial number (n)";
+    svg.appendChild(xLabel);
+    const yLabel = svgEl("text", {
+      x: 14,
+      y: margin.top + plotH / 2,
+      fill: "#aaa",
+      "font-size": 12,
+      "text-anchor": "middle",
+      transform: `rotate(-90 14 ${margin.top + plotH / 2})`
+    });
+    yLabel.textContent = "% sharp of ideal n*f0";
+    svg.appendChild(yLabel);
+    container.replaceChildren(svg);
+  }
+  function renderVelocityRolloffChart(container) {
+    const width = 640;
+    const height = 260;
+    const margin = { top: 20, right: 170, bottom: 36, left: 56 };
+    const plotW = width - margin.left - margin.right;
+    const plotH = height - margin.top - margin.bottom;
+    const velocities = Array.from({ length: 128 }, (_, v) => v);
+    const brightness = velocities.map((v) => velocityToBrightness(v));
+    const upperPartialWeight = brightness.map((b) => 0.4 + 0.6 * b);
+    const svg = svgEl("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "img" });
+    svg.setAttribute("aria-label", "Velocity-driven brightness and upper-partial gain weighting");
+    const x2 = (v) => margin.left + v / 127 * plotW;
+    const y = (value) => margin.top + plotH - value * plotH;
+    svg.appendChild(svgEl("line", { x1: margin.left, y1: margin.top, x2: margin.left, y2: margin.top + plotH, stroke: "#555" }));
+    svg.appendChild(svgEl("line", { x1: margin.left, y1: margin.top + plotH, x2: margin.left + plotW, y2: margin.top + plotH, stroke: "#555" }));
+    const brightnessPath = velocities.map((v, i2) => `${i2 === 0 ? "M" : "L"} ${x2(v).toFixed(1)} ${y(brightness[i2]).toFixed(1)}`).join(" ");
+    svg.appendChild(svgEl("path", { d: brightnessPath, fill: "none", stroke: "#6bcbef", "stroke-width": 2 }));
+    const weightPath = velocities.map((v, i2) => `${i2 === 0 ? "M" : "L"} ${x2(v).toFixed(1)} ${y(upperPartialWeight[i2]).toFixed(1)}`).join(" ");
+    svg.appendChild(svgEl("path", { d: weightPath, fill: "none", stroke: "#ffd93d", "stroke-width": 2 }));
+    const legendEntries = [
+      { label: "brightness(velocity)", color: "#6bcbef" },
+      { label: "upper-partial gain weight", color: "#ffd93d" }
+    ];
+    legendEntries.forEach(({ label, color }, i2) => {
+      const ly = margin.top + i2 * 20;
+      svg.appendChild(svgEl("rect", { x: margin.left + plotW + 10, y: ly - 9, width: 10, height: 10, fill: color }));
+      const text = svgEl("text", { x: margin.left + plotW + 24, y: ly, fill: "#ccc", "font-size": 11 });
+      text.textContent = label;
+      svg.appendChild(text);
+    });
+    const xLabel = svgEl("text", { x: margin.left + plotW / 2, y: height - 6, fill: "#aaa", "font-size": 12, "text-anchor": "middle" });
+    xLabel.textContent = "MIDI velocity (0-127)";
+    svg.appendChild(xLabel);
+    container.replaceChildren(svg);
+  }
+  function initPianoFamilyCharts() {
+    const inharmonicityContainer = document.getElementById("chart-inharmonicity");
+    const velocityContainer = document.getElementById("chart-velocity");
+    if (inharmonicityContainer) renderInharmonicityChart(inharmonicityContainer);
+    if (velocityContainer) renderVelocityRolloffChart(velocityContainer);
+  }
+
   // docs-src/families/family-page.ts
   function escapeHtml(text) {
     const div = document.createElement("div");
@@ -2770,6 +4154,12 @@ Please report this to https://github.com/markedjs/marked.`;
     renderProgramTable(family);
     wireFamilyNav(family);
     void initResearchPanel("family-research-panel", `./${family.slug}.md`);
+    if (family.slug === "piano") {
+      initPianoFamilyDemo();
+      initPianoFamilyCharts();
+      initTuningDemo(() => null);
+      void initResearchPanel("piano-acoustics-research-panel", "../piano-acoustics-research.md");
+    }
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
