@@ -27,8 +27,45 @@ function log(message: string): void {
 }
 
 let sharedAudioContext: AudioContext | null = null;
+
+/** DIAGNOSTIC: the reported symptom (a short blip then hard silence, even
+ * after the autoplay-gesture-ordering fix) cannot be reproduced in headless/
+ * automated testing -- Chrome's autoplay enforcement differs there. This
+ * watchdog makes the AudioContext's real state visible ON THE PAGE ITSELF
+ * (no DevTools needed) so a real failed attempt can be read directly off
+ * screen: every `state` transition (e.g. an unexpected running->suspended
+ * flip partway through playback, which would exactly explain "plays briefly
+ * then goes silent" without ever throwing a JS error) is timestamped and
+ * logged, and a live readout shows current state/time continuously. */
+function watchContext(ctx: AudioContext): void {
+  const pane = document.getElementById('piano-diagnostics') as HTMLPreElement | null;
+  if (!pane || pane.dataset.watching) return;
+  pane.dataset.watching = '1';
+  const t0 = performance.now();
+  const note = (msg: string) => {
+    const line = `[diag +${((performance.now() - t0) / 1000).toFixed(2)}s] ${msg}`;
+    console.log(line);
+    pane.textContent += line + '\n';
+    pane.scrollTop = pane.scrollHeight;
+  };
+  note(`AudioContext created, initial state=${ctx.state}, sampleRate=${ctx.sampleRate}`);
+  ctx.addEventListener('statechange', () => note(`AudioContext state changed -> ${ctx.state} (ctx.currentTime=${ctx.currentTime.toFixed(3)})`));
+  let lastState = ctx.state;
+  setInterval(() => {
+    if (ctx.state !== lastState) {
+      note(`(poll) state drifted ${lastState} -> ${ctx.state} without a statechange event firing`);
+      lastState = ctx.state;
+    }
+    const live = document.getElementById('piano-diagnostics-live');
+    if (live) live.textContent = `AudioContext: state=${ctx.state}  currentTime=${ctx.currentTime.toFixed(2)}s  wallClock=+${((performance.now() - t0) / 1000).toFixed(1)}s`;
+  }, 200);
+}
+
 function getAudioContext(): AudioContext {
-  if (!sharedAudioContext) sharedAudioContext = new AudioContext();
+  if (!sharedAudioContext) {
+    sharedAudioContext = new AudioContext();
+    watchContext(sharedAudioContext);
+  }
   return sharedAudioContext;
 }
 

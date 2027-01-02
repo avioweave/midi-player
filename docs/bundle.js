@@ -2757,8 +2757,34 @@
     console.log("[piano family demo]", message);
   }
   var sharedAudioContext = null;
+  function watchContext(ctx) {
+    const pane = document.getElementById("piano-diagnostics");
+    if (!pane || pane.dataset.watching) return;
+    pane.dataset.watching = "1";
+    const t0 = performance.now();
+    const note = (msg) => {
+      const line = `[diag +${((performance.now() - t0) / 1e3).toFixed(2)}s] ${msg}`;
+      console.log(line);
+      pane.textContent += line + "\n";
+      pane.scrollTop = pane.scrollHeight;
+    };
+    note(`AudioContext created, initial state=${ctx.state}, sampleRate=${ctx.sampleRate}`);
+    ctx.addEventListener("statechange", () => note(`AudioContext state changed -> ${ctx.state} (ctx.currentTime=${ctx.currentTime.toFixed(3)})`));
+    let lastState = ctx.state;
+    setInterval(() => {
+      if (ctx.state !== lastState) {
+        note(`(poll) state drifted ${lastState} -> ${ctx.state} without a statechange event firing`);
+        lastState = ctx.state;
+      }
+      const live = document.getElementById("piano-diagnostics-live");
+      if (live) live.textContent = `AudioContext: state=${ctx.state}  currentTime=${ctx.currentTime.toFixed(2)}s  wallClock=+${((performance.now() - t0) / 1e3).toFixed(1)}s`;
+    }, 200);
+  }
   function getAudioContext() {
-    if (!sharedAudioContext) sharedAudioContext = new AudioContext();
+    if (!sharedAudioContext) {
+      sharedAudioContext = new AudioContext();
+      watchContext(sharedAudioContext);
+    }
     return sharedAudioContext;
   }
   var activeDemoVoices = [];
@@ -2886,6 +2912,8 @@
     }
   }
   async function playRealSong(path, label, oscillatorOnly) {
+    const ctx = getAudioContext();
+    const resumePromise = ctx.resume();
     try {
       log(`Fetching ${path} ...`);
       const response = await fetch(path);
@@ -2896,6 +2924,7 @@
       if (oscillatorOnly) {
         for (const track of song.trackSummaries) trackSoundMap[track.index] = "wave:sine";
       }
+      await resumePromise;
       await playSong(song, `${label}${oscillatorOnly ? " [OLD: flat oscillator, forced]" : " [NEW: additive piano timbre]"}`, trackSoundMap);
     } catch (error) {
       log(`ERROR loading/playing ${path}: ${error.message}`);
