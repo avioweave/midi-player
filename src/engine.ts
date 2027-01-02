@@ -129,7 +129,18 @@ export function scheduleSong(
 
   for (const event of song.events) {
     const assignment = resolvePlaybackAssignment(event, trackSoundMap, profile);
-    const when = startAt + event.start;
+    // Clamp to `audioContext.currentTime`: `scheduleSong()` builds every
+    // note's Web Audio graph synchronously in this one loop, and for a
+    // long/dense song (especially through the piano family's heavier
+    // per-note voice) that loop's own real wall-clock cost can push past
+    // a note's originally-intended absolute time before its turn comes
+    // up. Deriving `stopAt` from the clamped `when` (not the stale,
+    // possibly-already-past `startAt + event.start`) keeps the note's
+    // full intended duration instead of letting Web Audio's past-time
+    // clamping collapse both start and stop onto the same instant -- see
+    // the matching comment in `piano-acoustic-voice.ts`'s
+    // `schedulePianoVoice()` for the full root-cause explanation.
+    const when = Math.max(startAt + event.start, audioContext.currentTime);
     const stopAt = when + Math.max(0.04, event.duration);
 
     if (assignment.mode === 'silent') {

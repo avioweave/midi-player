@@ -907,8 +907,8 @@
   function schedulePianoVoice(audioContext2, event, options = {}) {
     const registerProfile = options.registerProfile ?? getPianoRegisterProfile(event.note);
     const pedalEvents = options.pedalEvents ?? [];
-    const startTime = event.start;
-    const noteOffTime = event.start + event.duration;
+    const startTime = Math.max(event.start, audioContext2.currentTime);
+    const noteOffTime = startTime + event.duration;
     const releaseStartTime = resolveSustainReleaseTime(pedalEvents, event.channel, noteOffTime);
     const stopTime = releaseStartTime + registerProfile.naturalDecaySeconds;
     const fundamentalHz = midiNoteToFrequencyHz(event.note);
@@ -995,7 +995,7 @@
     const familyCache = /* @__PURE__ */ new Map();
     for (const event of song.events) {
       const assignment = resolvePlaybackAssignment(event, trackSoundMap, profile);
-      const when = startAt + event.start;
+      const when = Math.max(startAt + event.start, audioContext2.currentTime);
       const stopAt = when + Math.max(0.04, event.duration);
       if (assignment.mode === "silent") {
         voices.push({ event, startTime: when, stopTime: stopAt, assignment, source: null });
@@ -1115,7 +1115,7 @@
         const assignment = resolvePlaybackAssignment(event, trackSoundMap, profile);
         if (assignment.mode === "silent") continue;
         const eventStartOffsetSeconds = Math.max(0, event.start - offsetSeconds);
-        const when = startAt + eventStartOffsetSeconds;
+        const when = Math.max(startAt + eventStartOffsetSeconds, audioContext2.currentTime);
         const remainingDurationSeconds = event.start + event.duration - Math.max(event.start, offsetSeconds);
         const stopAt = when + Math.max(0.04, remainingDurationSeconds);
         const gainNode = audioContext2.createGain();
@@ -2560,6 +2560,37 @@
     if (!sharedAudioContext) sharedAudioContext = new AudioContext();
     return sharedAudioContext;
   }
+  var activeDemoVoices = [];
+  function stopActiveDemoVoices(ctx) {
+    const now = ctx.currentTime;
+    const FADE_SECONDS = 0.015;
+    for (const voice of activeDemoVoices) {
+      try {
+        voice.source?.stop(now);
+      } catch {
+      }
+      if (voice.pianoVoice) {
+        try {
+          const gainParam = voice.pianoVoice.noteGain.gain;
+          gainParam.cancelScheduledValues?.(now);
+          gainParam.setValueAtTime(gainParam.value, now);
+          gainParam.linearRampToValueAtTime(1e-4, now + FADE_SECONDS);
+        } catch {
+        }
+        for (const partial of voice.pianoVoice.oscillators) {
+          try {
+            partial.oscillator.stop(now + FADE_SECONDS);
+          } catch {
+          }
+        }
+        try {
+          voice.pianoVoice.hammerTransient?.noiseSource.stop(now);
+        } catch {
+        }
+      }
+    }
+    activeDemoVoices = [];
+  }
   function makeNoteEvent(overrides) {
     return {
       trackIndex: 0,
@@ -2613,8 +2644,10 @@
   async function playSong(song, label, trackSoundMap = {}) {
     const ctx = getAudioContext();
     await ctx.resume();
+    stopActiveDemoVoices(ctx);
     log(`--- Playing: ${label} ---`);
     const voices = scheduleSong(ctx, song, { profile: "gm", trackSoundMap });
+    activeDemoVoices = voices;
     const pianoVoiceCount = voices.filter((v) => v.pianoVoice).length;
     log(`  scheduled ${voices.length} voice(s), ${pianoVoiceCount} through the additive piano-timbre voice.`);
   }

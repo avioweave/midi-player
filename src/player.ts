@@ -210,7 +210,15 @@ export function createPlayer(
       if (assignment.mode === 'silent') continue;
 
       const eventStartOffsetSeconds = Math.max(0, event.start - offsetSeconds);
-      const when = startAt + eventStartOffsetSeconds;
+      // Same clamp as `engine.ts`'s `scheduleSong()` / `piano-acoustic-voice.ts`'s
+      // `schedulePianoVoice()`: this loop builds every still-relevant note's
+      // Web Audio graph synchronously, so its own wall-clock cost can push
+      // past a note's originally-intended absolute time before its turn
+      // comes up on a long song. Clamp `when` to `audioContext.currentTime`
+      // and derive `stopAt` from the clamped value so a late note keeps its
+      // full intended duration instead of Web Audio silently collapsing
+      // both start and stop onto the same already-past instant.
+      const when = Math.max(startAt + eventStartOffsetSeconds, audioContext.currentTime);
       const remainingDurationSeconds = event.start + event.duration - Math.max(event.start, offsetSeconds);
       const stopAt = when + Math.max(0.04, remainingDurationSeconds);
 
