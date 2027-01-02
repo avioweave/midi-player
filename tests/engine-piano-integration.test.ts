@@ -48,7 +48,7 @@ describe('instrument-family-voices registry', () => {
     }
     expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 0 }), {}, 'gm')).toBe(pianoFamilyVoice);
     expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 8 }), {}, 'gm')).toBeNull(); // Chromatic Percussion
-    expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 40 }), {}, 'gm')).toBeNull(); // Strings
+    expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 15 }), {}, 'gm')).toBeNull(); // Chromatic Percussion (end)
   });
 
   it('does not route an explicitly-overridden track through the piano family', () => {
@@ -76,9 +76,9 @@ describe('scheduleSong(): GM piano programs (0-7) now actually use the additive 
     expect(voice.pianoVoice!.hammerTransient).not.toBeNull(); // hammer-strike transient also actually fired
   });
 
-  it('a program-40 (Violin) note still uses the flat single-oscillator fallback (piano routing is scoped to 0-7)', () => {
+  it('a program-8 (Celesta, Chromatic Percussion) note still uses the flat single-oscillator fallback (no family handler registered for that range)', () => {
     const audioContext = createMockAudioContext();
-    const song = makeSong([makeNoteEvent({ program: 40, note: 60, start: 0, duration: 1 })]);
+    const song = makeSong([makeNoteEvent({ program: 8, note: 60, start: 0, duration: 1 })]);
 
     const voices = scheduleSong(audioContext, song, { profile: 'gm' });
 

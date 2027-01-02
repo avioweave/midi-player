@@ -41,6 +41,10 @@ import { harpsichordVoice } from './harpsichord-voice.ts';
 import { clavinetVoice } from './plucked-keyboard-voice.ts';
 import { calliopeFamilyVoice } from './calliope-voice.ts';
 import { GUITAR_BASS_VOICES } from './guitar-bass-voices.ts';
+import { ORGAN_VOICES } from './organ-voice.ts';
+import { FREE_REED_VOICES } from './free-reed-voice.ts';
+import { BOWED_STRING_FAMILY_VOICES } from './bowed-string-family-voices.ts';
+import { BRASS_FAMILY_VOICES } from './brass-family-voices.ts';
 
 /** GM program 3, "Honky-tonk Piano" -- see `tuning-profile.ts`'s
  * `HONKY_TONK_TUNING_PROFILE` docs for the research this encodes. Notes on
@@ -209,6 +213,21 @@ export const INSTRUMENT_FAMILY_VOICES: readonly InstrumentFamilyVoiceHandler[] =
   // Guitar (GM 24-31, partial) and Bass (GM 32-39, partial) families:
   // shared plucked-string model -- see docs/plucked-string-research.md.
   ...GUITAR_BASS_VOICES,
+  // Organ family (GM 16-19): electromechanical tonewheel (drawbar/
+  // percussive) vs. wind-driven flue pipe (rock/church) -- see
+  // docs/organ-research.md.
+  ...ORGAN_VOICES,
+  // Free-reed family (GM 20-23): reed organ, accordion, harmonica, tango
+  // accordion -- see docs/free-reed-research.md.
+  ...FREE_REED_VOICES,
+  // Bowed strings (GM 40-45, partial): violin/viola/cello/contrabass
+  // (bowed, 40-43) plus pizzicato (45, reuses the plucked-string model);
+  // tremolo (44) deferred as a bowing technique -- see
+  // docs/bowed-string-research.md.
+  ...BOWED_STRING_FAMILY_VOICES,
+  // Brass (GM 56-61, partial): trumpet/trombone/tuba/muted trumpet/
+  // French horn/brass section -- see docs/brass-research.md.
+  ...BRASS_FAMILY_VOICES,
 ];
 
 /**

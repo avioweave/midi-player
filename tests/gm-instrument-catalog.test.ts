@@ -56,9 +56,18 @@ describe('GM instrument catalog (128-program index, 16-family grouping)', () => 
     expect(catalog[127].family.name).toBe('Sound Effects');
   });
 
-  it('reports a real voice model for every researched program (piano 0-7, guitar/bass 24-25/27-28/33-35, calliope 80); everything else is still the oscillator fallback', () => {
+  it('reports a real voice model for every researched program (piano, guitar/bass, calliope, organ, free-reed, bowed strings, brass); everything else is still the oscillator fallback', () => {
     const catalog = buildGmInstrumentCatalog();
-    const modeled = new Set([0, 1, 2, 3, 4, 5, 6, 7, 24, 25, 27, 28, 33, 34, 35, 80]);
+    const modeled = new Set([
+      0, 1, 2, 3, 4, 5, 6, 7, // piano family
+      16, 17, 18, 19, // organ
+      20, 21, 22, 23, // free-reed
+      24, 25, 27, 28, // guitar
+      33, 34, 35, // bass
+      40, 41, 42, 43, 45, // bowed strings (40-43) + pizzicato (45); tremolo (44) deferred
+      56, 57, 58, 59, 60, 61, // brass
+      80, // calliope
+    ]);
     const expectedNameByProgram: Record<number, string> = {
       0: 'piano',
       1: 'bright-acoustic-piano',
@@ -68,6 +77,14 @@ describe('GM instrument catalog (128-program index, 16-family grouping)', () => 
       5: 'electric-piano-2',
       6: 'harpsichord',
       7: 'clavinet',
+      16: 'drawbar-organ',
+      17: 'percussive-organ',
+      18: 'rock-organ',
+      19: 'church-organ',
+      20: 'reed-organ',
+      21: 'accordion',
+      22: 'harmonica',
+      23: 'tango-accordion',
       24: 'acoustic-guitar',
       25: 'acoustic-guitar',
       27: 'electric-guitar-clean',
@@ -75,6 +92,17 @@ describe('GM instrument catalog (128-program index, 16-family grouping)', () => 
       33: 'electric-bass',
       34: 'electric-bass',
       35: 'electric-bass',
+      40: 'bowed-string',
+      41: 'bowed-string',
+      42: 'bowed-string',
+      43: 'bowed-string',
+      45: 'pizzicato-strings',
+      56: 'brass',
+      57: 'brass',
+      58: 'brass',
+      59: 'brass',
+      60: 'brass',
+      61: 'brass',
       80: 'calliope',
     };
     for (const entry of catalog) {
