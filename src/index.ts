@@ -56,6 +56,35 @@ export type {
   SchedulePianoSongOptions,
   HammerTransient,
 } from './piano-acoustic-voice.ts';
+export {
+  REFERENCE_PITCH_PRESETS,
+  resolveReferencePitchHz,
+  referencePitchRatio,
+  evaluateRegisterDriftCents,
+  SLIGHTLY_FLAT_BASS_CURVE,
+  SLIGHTLY_SHARP_TREBLE_CURVE,
+  UNEVEN_REGISTER_DRIFT_CURVE,
+  PRISTINE_TUNING_PROFILE,
+  HONKY_TONK_TUNING_PROFILE,
+  BADLY_OUT_OF_TUNE_SALOON_PROFILE,
+  MOSTLY_FINE_ONE_WEAK_STRING_PROFILE,
+  NAMED_TUNING_PRESETS,
+  centsToRatio,
+  totalBiasCentsForNote,
+  wobbleAppliesFor,
+  resolveUnisonStringPlan,
+} from './tuning-profile.ts';
+export type {
+  ReferencePitchPresetName,
+  ReferencePitch,
+  RegisterDriftPoint,
+  LooseTightWireFault,
+  StretchMultiplier,
+  UnisonStringFault,
+  HammerFeltFault,
+  TuningProfile,
+  UnisonStringPlan,
+} from './tuning-profile.ts';
 export type {
   AudioContextLike,
   AudioNodeLike,

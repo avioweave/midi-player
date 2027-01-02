@@ -16,6 +16,7 @@ import type { NoteEvent, ParsedSong, ProgramProfile, TrackSoundMap } from './typ
 import { resolvePlaybackAssignment } from './sample-bank.ts';
 import { resolveInstrumentFamilyVoice, type InstrumentFamilyVoiceContext } from './instrument-family-voices.ts';
 import type { ScheduledPianoVoice } from './piano-acoustic-voice.ts';
+import type { TuningProfile } from './tuning-profile.ts';
 
 /** The minimal subset of the Web Audio API this engine needs. Real
  * `AudioContext`/`OfflineAudioContext` satisfy this; tests can supply a
@@ -113,7 +114,17 @@ const MIN_RELEASE_SECONDS = 0.03;
 export function scheduleSong(
   audioContext: AudioContextLike,
   song: ParsedSong,
-  options: { trackSoundMap?: TrackSoundMap; profile?: ProgramProfile; startAt?: number } = {}
+  options: {
+    trackSoundMap?: TrackSoundMap;
+    profile?: ProgramProfile;
+    startAt?: number;
+    /** Player-level piano mistuning configuration, per track index (see
+     * `tuning-profile.ts`) -- not stored in the MIDI file, purely a
+     * playback-time choice. Applies only to notes routed through the
+     * Piano family voice (`instrument-family-voices.ts`); ignored for
+     * every other program/family. */
+    tuningProfileByTrack?: Record<number, TuningProfile>;
+  } = {}
 ): ScheduledVoice[] {
   const trackSoundMap = options.trackSoundMap ?? {};
   const profile = options.profile ?? 'gm';
@@ -124,7 +135,13 @@ export function scheduleSong(
   // `instrument-family-voices.ts` -- e.g. the Piano family memoizes each
   // channel's CC64 pedal timeline here) and the context every handler
   // needs (the whole song, for pulling its own controller data).
-  const familyContext: InstrumentFamilyVoiceContext = { song, trackSoundMap, profile, startAt };
+  const familyContext: InstrumentFamilyVoiceContext = {
+    song,
+    trackSoundMap,
+    profile,
+    startAt,
+    tuningProfileByTrack: options.tuningProfileByTrack,
+  };
   const familyCache = new Map<string, unknown>();
 
   for (const event of song.events) {

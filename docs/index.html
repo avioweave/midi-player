@@ -194,9 +194,93 @@
   </section>
 
   <section>
+    <h2>Player-level piano tuning faults (A/B demo)</h2>
+    <p class="legend">
+      Reference-pitch standards and mechanical mistuning faults are a PLAYER
+      setting, not part of the MIDI file — see
+      <code>src/tuning-profile.ts</code> and
+      <code>docs/tuning-fault-research.md</code>. Pick a track (from a
+      loaded song, or the built-in demo phrase), choose a named preset or
+      tune individual faults, then A/B against the pristine rendering of
+      the same notes.
+    </p>
+    <div class="row">
+      <label for="tuning-track-select">Track</label>
+      <select id="tuning-track-select"></select>
+    </div>
+    <div class="row">
+      <label for="tuning-preset-select">Preset</label>
+      <select id="tuning-preset-select">
+        <option value="custom">Custom (use sliders below)</option>
+        <option value="pristine">Pristine (A440, no faults)</option>
+        <option value="honkyTonk">Honky-tonk (GM program 3's real preset)</option>
+        <option value="badlyOutOfTuneSaloon">Badly out-of-tune saloon piano</option>
+        <option value="mostlyFineOneWeakString">Mostly fine, one weak string</option>
+      </select>
+    </div>
+    <fieldset>
+      <legend>Custom fault controls (only used when preset = Custom)</legend>
+      <div class="row">
+        <label for="tuning-reference-select">Reference pitch</label>
+        <select id="tuning-reference-select">
+          <option value="a440">A440 (modern standard)</option>
+          <option value="baroque415">Baroque pitch (~415 Hz)</option>
+          <option value="classicalEra430">Classical-era pitch (~430 Hz)</option>
+          <option value="diapasonNormal435">Diapason normal, 1859 (435 Hz)</option>
+          <option value="oldPhilharmonic452">Old Philharmonic pitch (~452 Hz)</option>
+          <option value="newPhilharmonic439">New Philharmonic pitch (439 Hz)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="tuning-drift-select">Register drift curve</label>
+        <select id="tuning-drift-select">
+          <option value="none">None</option>
+          <option value="flatBass">Slightly flat bass</option>
+          <option value="sharpTreble">Slightly sharp treble</option>
+          <option value="uneven">Uneven (flat bass, sharp treble)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="tuning-wire-bias">Wire tension bias</label>
+        <input type="range" id="tuning-wire-bias" min="-50" max="50" step="1" value="0" />
+        <span id="tuning-wire-bias-val"></span>
+      </div>
+      <div class="row">
+        <label for="tuning-wobble-depth">Loose-wire wobble depth</label>
+        <input type="range" id="tuning-wobble-depth" min="0" max="15" step="1" value="0" />
+        <span id="tuning-wobble-depth-val"></span>
+      </div>
+      <div class="row">
+        <label for="tuning-stretch">Stretch multiplier</label>
+        <input type="range" id="tuning-stretch" min="-2" max="5" step="0.1" value="1" />
+        <span id="tuning-stretch-val"></span>
+      </div>
+      <div class="row">
+        <label for="tuning-missing-string">Missing string</label>
+        <input type="checkbox" id="tuning-missing-string" />
+      </div>
+      <div class="row">
+        <label for="tuning-lost-grip">Lost-grip unison string</label>
+        <input type="range" id="tuning-lost-grip" min="0" max="20" step="1" value="0" />
+        <span id="tuning-lost-grip-val"></span>
+      </div>
+      <div class="row">
+        <label for="tuning-hammer-felt">Hammer felt missing</label>
+        <input type="checkbox" id="tuning-hammer-felt" />
+      </div>
+    </fieldset>
+    <p class="legend">Resolved profile: <span id="tuning-profile-summary"></span></p>
+    <div class="row">
+      <button id="btn-tuning-play-pristine">▶ A: Play pristine</button>
+      <button id="btn-tuning-play-fault">▶ B: Play with fault profile</button>
+    </div>
+  </section>
+
+  <section>
     <h2>Live log</h2>
     <pre id="log"></pre>
   </section>
+
 
   <details class="dev-tools">
     <summary>Developer test tools (GM program audition, midi-forge test songs)</summary>
