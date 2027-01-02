@@ -2,8 +2,14 @@
 
 **Status:** overview-level notes only. This family has no real acoustic
 instrument behind it at all — it is pure electronic sound-design
-vocabulary. No dedicated voice model exists; every note here falls back
-to the flat single-oscillator voice in `engine.ts`.
+vocabulary. All eight programs (96-103) now have real, named
+synthesis-technique voice models (filtered-noise droplets, FM
+sidebands, exact sine ring modulation, discrete echo taps, continuous
+pitch sweeps, filter sweeps) — see `docs/synth-effects-research.md` for
+the full per-program breakdown and `src/synth-effects-family-voices.ts`
+for the implementation. This page's own stated honesty standard still
+holds: none of this is acoustic-instrument research, since none of
+these eight programs names a real instrument.
 
 ## Instruments in this family
 
@@ -34,17 +40,18 @@ programs would be fabrication, not research.
 
 ## Voice model status in this codebase
 
-**No dedicated voice model**, and arguably none is meaningfully
-well-defined for this family in the way it is for, say, Piano or even
-Synth Lead's literal waveform names — "what does Acoustic Grand Piano's
-voice sound like" has a real, researchable answer; "what does FX 6
-(goblins)'s voice sound like" is an open creative/sound-design
-question, not a research question. If this family is ever prioritized,
-the right next step is picking a specific synthesis recipe per program
-(granular/noise layers, ring modulation, reverse envelopes, etc.) as a
-design decision, not acoustic research.
+**All eight (96-103) now have dedicated voice models** (see
+`docs/synth-effects-research.md`) — a specific synthesis recipe was
+picked per program (filtered noise + pitched droplets for "rain", FM
+sidebands for "crystal", exact sine ring modulation for "goblins",
+discrete echo taps for "echoes", a continuous pitch sweep for
+"sci-fi", etc.) as a design decision per this page's own framing, not
+acoustic research, since none of these eight programs names a real
+instrument.
 
 ## References
 
-None — deliberately, per this page's own honesty standard: there is no
-real source to cite for synthesizer sound-effect *mood* categories.
+`docs/synth-effects-research.md` (per-program synthesis-technique
+citations — FM sideband Bessel-function spectrum, the ring-modulation
+product-to-sum identity, etc.). Beyond that: no acoustic-instrument
+source applies here, per this page's own honesty standard.

@@ -2,8 +2,15 @@
 
 **Status:** overview-level research only — not a per-instrument deep
 dive, and by its nature this family has no real acoustic source to
-research at all. No dedicated voice model exists for this family; every
-note here falls back to the flat single-oscillator voice in `engine.ts`.
+research at all. Programs 81-87 now have real, named synthesis-
+technique voice models (detuned-unison sawtooth, noise-burst "chiff",
+soft-clip-distortion stand-in, vocal-formant filtering, interval
+stacking) — see `docs/synth-lead-research.md` for the full per-program
+breakdown and `src/synth-lead-family-voices.ts` for the implementation.
+Program 80 (Lead 1, square) already reports a voice model via a
+pre-existing mapping (see `docs/synth-lead-research.md`'s "mapping
+note" for details); everything else in GM falls back to the flat
+single-oscillator voice in `engine.ts`.
 
 ## Instruments in this family
 
@@ -53,19 +60,21 @@ synthesizer building blocks rather than physical sound sources:
 
 ## Voice model status in this codebase
 
-**No dedicated voice model**, though honestly this is the family where
-"flat oscillator fallback" is closest to actually correct by definition
-for 80-81 (they're named after raw oscillator waveforms) — `engine.ts`'s
-fallback specifically needs to check it's really emitting a square wave
-for 80 and a sawtooth for 81 rather than always the same waveform
-regardless of program (not verified in this pass; worth checking
-`sample-bank.ts`'s `WAVEFORM_DEFS`/`resolvePlaybackAssignment()` mapping
-as a follow-up). For 82-87, there is no real acoustic target to model
-at all — the gap, if any, is synth sound-design (filter/noise/chiff
-layering), not acoustics research.
+**81-87 now have dedicated voice models** (see
+`docs/synth-lead-research.md`). Lead 2 (81, sawtooth) is deliberately
+still a plain oscillator, per this family's own framing — it's named
+after the raw waveform, so that IS the correct model, just with a
+punchy ADSR and a light unison detune added for thickness. 80 reports a
+model too, but via what looks like a pre-existing off-by-one mapping
+bug routing it through the calliope voice instead of a square-wave
+lead; see the research doc's mapping note (out of scope to fix in this
+pass).
 
 ## References
 
-None beyond general synthesizer-waveform textbook facts (square/sawtooth
-harmonic content) — this family is explicitly out of scope for
-acoustic-instrument citation the way every other family above is.
+`docs/synth-lead-research.md` (per-program synthesis-technique
+citations: classic analog-synth sound design, Chowning's FM sideband
+formula where reused, soft-clip-distortion's harmonic-enrichment
+signature). Beyond that: general synthesizer-waveform textbook facts
+(square/sawtooth harmonic content) — this family remains out of scope
+for acoustic-instrument citation the way every other family above is.

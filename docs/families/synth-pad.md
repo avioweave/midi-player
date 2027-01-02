@@ -2,9 +2,12 @@
 
 **Status:** overview-level notes only, and — like Synth Lead — this
 family has no real acoustic source to research; it's synthesizer
-patch-design vocabulary. No dedicated voice model exists for this
-family; every note here falls back to the flat single-oscillator voice
-in `engine.ts`.
+patch-design vocabulary. All eight programs (88-95) now have real,
+named synthesis-technique voice models (slow-attack/long-release ADSR
+plus per-program filter sweeps, detuned-unison stacks, FM-sideband
+metallic partials, vocal formants, and echo taps) — see
+`docs/synth-pad-research.md` for the full per-program breakdown and
+`src/synth-pad-family-voices.ts` for the implementation.
 
 ## Instruments in this family
 
@@ -49,16 +52,18 @@ being *evoked* electronically rather than modeled physically:
 
 ## Voice model status in this codebase
 
-**No dedicated voice model.** All eight fall back to the flat
-oscillator. As with Synth Lead, the real gap here (if this family is
-ever prioritized) is synth sound-design work — chorus/detune, slow
-filter envelopes, FM/ring-mod inharmonic partials for "metallic" — not
-acoustic-instrument research, since most of these programs have no real
-acoustic instrument behind them at all.
+**All eight (88-95) now have dedicated voice models** (see
+`docs/synth-pad-research.md`) — the synth sound-design work this page
+previously flagged as the real gap (chorus/detune, slow filter
+envelopes, FM-sideband inharmonic partials for "metallic") is now
+implemented, not acoustic-instrument research, since most of these
+programs have no real acoustic instrument behind them at all.
 
 ## References
 
-None — this family is out of scope for acoustic-instrument citation for
-the reason stated above (synthesizer patch-design vocabulary, not real
-instruments), except where explicitly noted (choir/bowed) pointing back
-to the real research on those sources in sibling family pages.
+`docs/synth-pad-research.md` (per-program synthesis-technique
+citations). Beyond that: this family remains out of scope for
+acoustic-instrument citation for the reason stated above (synthesizer
+patch-design vocabulary, not real instruments), except where explicitly
+noted (choir/bowed) pointing back to the real research on those sources
+in sibling family pages.
