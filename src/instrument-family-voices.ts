@@ -35,6 +35,12 @@ import { extractSustainPedalEvents, schedulePianoVoice, type PedalEvent } from '
 import { HONKY_TONK_TUNING_PROFILE, type TuningProfile } from './tuning-profile.ts';
 import type { NoteEvent, ParsedSong, PlaybackAssignment, ProgramProfile, TrackSoundMap } from './types.ts';
 import type { AudioContextLike, AudioNodeLike, ScheduledVoice } from './engine.ts';
+import { brightAcousticPianoVoice, electricGrandPianoVoice } from './struck-string-piano-voice.ts';
+import { electricPiano1Voice, electricPiano2Voice } from './tine-piano-voice.ts';
+import { harpsichordVoice } from './harpsichord-voice.ts';
+import { clavinetVoice } from './plucked-keyboard-voice.ts';
+import { calliopeFamilyVoice } from './calliope-voice.ts';
+import { GUITAR_BASS_VOICES } from './guitar-bass-voices.ts';
 
 /** GM program 3, "Honky-tonk Piano" -- see `tuning-profile.ts`'s
  * `HONKY_TONK_TUNING_PROFILE` docs for the research this encodes. Notes on
@@ -108,46 +114,102 @@ export interface InstrumentFamilyVoiceHandler {
  * Memoizes each MIDI channel's CC64 pedal timeline in `cache` so a song
  * with many piano notes on the same channel only extracts it once.
  */
+/** Shared schedule function for both registry entries below (Acoustic
+ * Grand, program 0, and Honky-tonk, program 3) -- the exact same
+ * schedulePianoVoice()-based logic that has always handled these two
+ * programs, UNCHANGED. Split into two single-program
+ * `InstrumentFamilyVoiceHandler` entries (rather than kept as one
+ * `[0,7]`-range handler) purely so the 6 other, now dedicated, piano-
+ * family programs (1, 2, 4, 5, 6, 7) route to their own physically
+ * distinct voices below instead of this one claiming the whole range
+ * first. */
+function schedulePianoFamilyNote(
+  audioContext: AudioContextLike,
+  event: NoteEvent,
+  shiftedEvent: NoteEvent,
+  assignment: PlaybackAssignment,
+  context: InstrumentFamilyVoiceContext,
+  cache: Map<string, unknown>
+): ScheduledVoice {
+  const cacheKey = 'piano.pedalEventsByChannel';
+  let pedalEventsByChannel = cache.get(cacheKey) as Map<number, PedalEvent[]> | undefined;
+  if (!pedalEventsByChannel) {
+    pedalEventsByChannel = new Map();
+    cache.set(cacheKey, pedalEventsByChannel);
+  }
+  if (!pedalEventsByChannel.has(event.channel)) {
+    const shiftedPedalEvents = extractSustainPedalEvents(context.song, event.channel).map((pedal) => ({
+      ...pedal,
+      start: pedal.start + context.startAt,
+    }));
+    pedalEventsByChannel.set(event.channel, shiftedPedalEvents);
+  }
+
+  const tuningProfile = resolveTuningProfileForNote(event, context);
+  const pianoVoice = schedulePianoVoice(audioContext, shiftedEvent, {
+    pedalEvents: pedalEventsByChannel.get(event.channel),
+    tuningProfile,
+    destination: context.destination,
+  });
+
+  return {
+    event,
+    startTime: pianoVoice.startTime,
+    stopTime: pianoVoice.stopTime,
+    assignment,
+    source: null,
+    pianoVoice,
+  };
+}
+
+/** GM program 0 ("Acoustic Grand Piano"): the original, shipped,
+ * unmodified piano voice -- see `schedulePianoFamilyNote()` above.
+ * Behavior is byte-for-byte what it has always been; only the registry
+ * range narrowed from `[0,7]` to `[0,0]`. */
 export const pianoFamilyVoice: InstrumentFamilyVoiceHandler = {
   name: 'piano',
-  programRange: [0, 7],
-  schedule(audioContext, event, shiftedEvent, assignment, context, cache) {
-    const cacheKey = 'piano.pedalEventsByChannel';
-    let pedalEventsByChannel = cache.get(cacheKey) as Map<number, PedalEvent[]> | undefined;
-    if (!pedalEventsByChannel) {
-      pedalEventsByChannel = new Map();
-      cache.set(cacheKey, pedalEventsByChannel);
-    }
-    if (!pedalEventsByChannel.has(event.channel)) {
-      const shiftedPedalEvents = extractSustainPedalEvents(context.song, event.channel).map((pedal) => ({
-        ...pedal,
-        start: pedal.start + context.startAt,
-      }));
-      pedalEventsByChannel.set(event.channel, shiftedPedalEvents);
-    }
+  programRange: [0, 0],
+  schedule: schedulePianoFamilyNote,
+};
 
-    const tuningProfile = resolveTuningProfileForNote(event, context);
-    const pianoVoice = schedulePianoVoice(audioContext, shiftedEvent, {
-      pedalEvents: pedalEventsByChannel.get(event.channel),
-      tuningProfile,
-      destination: context.destination,
-    });
-
-    return {
-      event,
-      startTime: pianoVoice.startTime,
-      stopTime: pianoVoice.stopTime,
-      assignment,
-      source: null,
-      pianoVoice,
-    };
-  },
+/** GM program 3 ("Honky-tonk Piano"): the same acoustic-grand voice
+ * (`schedulePianoFamilyNote()`), with `resolveTuningProfileForNote()`
+ * applying `HONKY_TONK_TUNING_PROFILE` automatically -- exactly today's
+ * shipped behavior, just split into its own registry entry alongside
+ * `pianoFamilyVoice` instead of sharing its `[0,7]` range. */
+export const honkyTonkPianoFamilyVoice: InstrumentFamilyVoiceHandler = {
+  name: 'honky-tonk-piano',
+  programRange: [HONKY_TONK_PROGRAM, HONKY_TONK_PROGRAM],
+  schedule: schedulePianoFamilyNote,
 };
 
 /** The live registry. Order matters only in that the first matching
- * range wins; today's ranges don't overlap. Add a new family's handler
- * here (and nowhere else) to extend beyond piano. */
-export const INSTRUMENT_FAMILY_VOICES: readonly InstrumentFamilyVoiceHandler[] = [pianoFamilyVoice];
+ * range wins; every range below is a single, non-overlapping GM program
+ * or contiguous sub-family, so order doesn't actually matter today, but
+ * is still kept grouped by family for readability. Add a new family's
+ * handler here (and nowhere else) to extend further. See
+ * `docs/piano-acoustics-research.md`, `docs/electric-piano-clavinet-research.md`,
+ * `docs/calliope-acoustics-research.md`, and `docs/plucked-string-research.md`
+ * for the acoustic grounding behind each entry. */
+export const INSTRUMENT_FAMILY_VOICES: readonly InstrumentFamilyVoiceHandler[] = [
+  // Piano family (GM 0-7): split across 6 files, one per genuinely
+  // different excitation mechanism (struck string, struck tine, plucked
+  // string/keyboard).
+  pianoFamilyVoice, // 0: Acoustic Grand Piano (unchanged)
+  brightAcousticPianoVoice, // 1: Bright Acoustic Piano
+  electricGrandPianoVoice, // 2: Electric Grand Piano
+  honkyTonkPianoFamilyVoice, // 3: Honky-tonk Piano (unchanged)
+  electricPiano1Voice, // 4: Electric Piano 1 (Rhodes-style tine)
+  electricPiano2Voice, // 5: Electric Piano 2 (Wurlitzer-style reed)
+  harpsichordVoice, // 6: Harpsichord (plucked string, near-uniform dynamics)
+  clavinetVoice, // 7: Clavinet (plucked string, mute-bar release)
+  // Lead family (GM 80-87): calliope is a pressure-driven whistle pipe,
+  // not a synth lead -- see docs/calliope-acoustics-research.md.
+  calliopeFamilyVoice, // 80: Lead 3 (calliope)
+  // Guitar (GM 24-31, partial) and Bass (GM 32-39, partial) families:
+  // shared plucked-string model -- see docs/plucked-string-research.md.
+  ...GUITAR_BASS_VOICES,
+];
 
 /**
  * Resolves which (if any) registered instrument-family handler should

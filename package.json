@@ -25,7 +25,9 @@
     "build:verify-realtime": "esbuild scripts/verify-realtime.ts --bundle --outfile=scripts/verify-realtime.mjs --format=esm --platform=node --target=node20 --external:node-web-audio-api",
     "verify:realtime": "npm run build:verify-realtime --silent && node scripts/verify-realtime.mjs",
     "build:verify-hammer-spectrum": "esbuild scripts/verify-hammer-spectrum.ts --bundle --outfile=scripts/verify-hammer-spectrum.mjs --format=esm --platform=node --target=node20 --external:node-web-audio-api",
-    "verify:hammer-spectrum": "npm run build:verify-hammer-spectrum --silent && node scripts/verify-hammer-spectrum.mjs"
+    "verify:hammer-spectrum": "npm run build:verify-hammer-spectrum --silent && node scripts/verify-hammer-spectrum.mjs",
+    "build:verify-new-voices": "esbuild scripts/verify-new-voices.ts --bundle --outfile=scripts/verify-new-voices.mjs --format=esm --platform=node --target=node20 --external:node-web-audio-api",
+    "verify:new-voices": "npm run build:verify-new-voices --silent && node scripts/verify-new-voices.mjs"
   },
   "devDependencies": {
     "@avioweave/midi-forge": "github:avioweave/midi-forge#main",

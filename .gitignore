@@ -5,3 +5,4 @@ dist/
 scripts/render-to-wav.mjs
 scripts/verify-realtime.mjs
 scripts/verify-hammer-spectrum.mjs
+scripts/verify-new-voices.mjs

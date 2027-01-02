@@ -56,12 +56,31 @@ describe('GM instrument catalog (128-program index, 16-family grouping)', () => 
     expect(catalog[127].family.name).toBe('Sound Effects');
   });
 
-  it('only programs 0-7 (Piano) report a real voice model today; everything else is the oscillator fallback', () => {
+  it('reports a real voice model for every researched program (piano 0-7, guitar/bass 24-25/27-28/33-35, calliope 80); everything else is still the oscillator fallback', () => {
     const catalog = buildGmInstrumentCatalog();
+    const modeled = new Set([0, 1, 2, 3, 4, 5, 6, 7, 24, 25, 27, 28, 33, 34, 35, 80]);
+    const expectedNameByProgram: Record<number, string> = {
+      0: 'piano',
+      1: 'bright-acoustic-piano',
+      2: 'electric-grand-piano',
+      3: 'honky-tonk-piano',
+      4: 'electric-piano-1',
+      5: 'electric-piano-2',
+      6: 'harpsichord',
+      7: 'clavinet',
+      24: 'acoustic-guitar',
+      25: 'acoustic-guitar',
+      27: 'electric-guitar-clean',
+      28: 'electric-guitar-clean',
+      33: 'electric-bass',
+      34: 'electric-bass',
+      35: 'electric-bass',
+      80: 'calliope',
+    };
     for (const entry of catalog) {
-      if (entry.program <= 7) {
+      if (modeled.has(entry.program)) {
         expect(entry.hasVoiceModel).toBe(true);
-        expect(entry.voiceModelName).toBe('piano');
+        expect(entry.voiceModelName).toBe(expectedNameByProgram[entry.program]);
       } else {
         expect(entry.hasVoiceModel).toBe(false);
         expect(entry.voiceModelName).toBeNull();

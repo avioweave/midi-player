@@ -360,10 +360,10 @@ describe('honky-tonk preset (GM program 3)', () => {
     expect(HONKY_TONK_TUNING_PROFILE.hammerFelt).toBeUndefined();
   });
 
-  it('GM program 3 resolves to the Piano family voice handler (same as programs 0-7)', () => {
+  it('GM program 3 resolves to the dedicated Honky-tonk Piano voice handler (same underlying schedulePianoVoice() logic as program 0)', () => {
     const event = makeNoteEvent({ program: 3 });
     const handler = resolveInstrumentFamilyVoice(event, {}, 'gm');
-    expect(handler?.name).toBe('piano');
+    expect(handler?.name).toBe('honky-tonk-piano');
   });
 
   it('a program-3 note, scheduled via scheduleSong with no explicit tuning profile, is audibly wider than a program-0 note', () => {

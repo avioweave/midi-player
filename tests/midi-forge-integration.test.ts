@@ -45,10 +45,14 @@ describe('midi-forge -> midi-player integration', () => {
     expect(voices.every((voice) => voice.assignment.mode === 'wave')).toBe(true);
 
     // The engine actually built and started real Web Audio oscillator
-    // nodes — not a stub that silently no-ops. Every voice issued one
-    // start+stop call pair.
+    // nodes — not a stub that silently no-ops. Every voice issued at
+    // least one start call (melodic/drum family voices with multiple
+    // partials issue several start calls for a single logical voice —
+    // e.g. the piano/guitar/bass/calliope/drum-kit voices below — so
+    // this is a lower bound, not an exact 1:1 count like the old flat-
+    // oscillator-only engine had).
     const startCalls = audioContext.calls.filter((call) => call.kind === 'oscillator.start');
-    expect(startCalls.length).toBe(voices.length);
+    expect(startCalls.length).toBeGreaterThanOrEqual(voices.length);
 
     // Scheduled start times are monotonically consistent with note.start
     // (song timing is actually honored, not just "played all at t=0").

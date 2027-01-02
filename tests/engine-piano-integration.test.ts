@@ -37,15 +37,16 @@ function makeSong(events: NoteEvent[], infoEvents: ParsedSong['infoEvents'] = []
 }
 
 describe('instrument-family-voices registry', () => {
-  it('registers the piano family for GM programs 0-7 and nothing else yet', () => {
+  it('registers the Acoustic Grand Piano handler for GM program 0 only (the other 7 piano-family programs now have their own dedicated handlers)', () => {
     expect(INSTRUMENT_FAMILY_VOICES).toContain(pianoFamilyVoice);
-    expect(pianoFamilyVoice.programRange).toEqual([0, 7]);
+    expect(pianoFamilyVoice.programRange).toEqual([0, 0]);
   });
 
-  it('resolves a piano-family handler for programs 0-7, none for programs outside that range', () => {
+  it('resolves SOME registered handler for every piano-family program 0-7 (each now its own physically distinct voice), none for programs outside any registered range', () => {
     for (let program = 0; program <= 7; program += 1) {
-      expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program }), {}, 'gm')).toBe(pianoFamilyVoice);
+      expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program }), {}, 'gm')).not.toBeNull();
     }
+    expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 0 }), {}, 'gm')).toBe(pianoFamilyVoice);
     expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 8 }), {}, 'gm')).toBeNull(); // Chromatic Percussion
     expect(resolveInstrumentFamilyVoice(makeNoteEvent({ program: 40 }), {}, 'gm')).toBeNull(); // Strings
   });

@@ -15,6 +15,8 @@
 import type { NoteEvent, ParsedSong, ProgramProfile, TrackSoundMap } from './types.ts';
 import { resolvePlaybackAssignment } from './sample-bank.ts';
 import { resolveInstrumentFamilyVoice, type InstrumentFamilyVoiceContext } from './instrument-family-voices.ts';
+import { isPercussionEvent } from './program-profiles.ts';
+import { scheduleDrumVoice, type ScheduledDrumVoice } from './drum-kit-voice.ts';
 import type { ScheduledPianoVoice } from './piano-acoustic-voice.ts';
 import type { TuningProfile } from './tuning-profile.ts';
 
@@ -102,6 +104,12 @@ export interface ScheduledVoice {
    * nodes through `pianoVoice`). */
   gainNode?: GainNodeLike;
   pianoVoice?: ScheduledPianoVoice;
+  /** Populated instead of `source` when this note is a channel-10/bank-
+   * selected percussion hit that `resolveDrumModel()` has a dedicated
+   * physical model for (see `drum-kit-voice.ts`) -- membrane/metal/
+   * noise-burst/wood synthesis instead of the flat single-oscillator
+   * drum-waveform fallback in `sample-bank.ts`. */
+  drumVoice?: ScheduledDrumVoice;
 }
 
 const MIN_ATTACK_SECONDS = 0.005;
@@ -180,6 +188,23 @@ export function createSongNoteScheduler(
     if (familyVoice) {
       const shiftedEvent: NoteEvent = { ...event, start: event.start + startAt };
       return familyVoice.schedule(audioContext, event, shiftedEvent, assignment, familyContext, familyCache);
+    }
+
+    // Percussion (channel 10 / bank-selected drum kit), with no explicit
+    // Track Sound Mapper override: route through the physically-modeled
+    // drum-kit voice (`drum-kit-voice.ts`) instead of the flat single-
+    // oscillator drum-waveform fallback below. `resolvePlaybackAssignment()`
+    // already resolved any drum-map remapping (an explicit override's
+    // `drumMap`) into `assignment.frequencyHz` for the OLD flat-oscillator
+    // path; the drum-kit voice needs the actual resolved drum NOTE
+    // number instead, which -- absent an override (checked above via
+    // `trackSoundMap[event.trackIndex] === undefined`, since an explicit
+    // override always falls through to the flat-oscillator path below,
+    // same as every other family) -- is simply `event.note`.
+    if (trackSoundMap[event.trackIndex] === undefined && isPercussionEvent(event, profile)) {
+      const shiftedEvent: NoteEvent = { ...event, start: event.start + startAt };
+      const drumVoice = scheduleDrumVoice(audioContext, event.note, shiftedEvent, destination);
+      return { event, startTime: drumVoice.startTime, stopTime: drumVoice.stopTime, assignment, source: null, drumVoice };
     }
 
     const gainNode = audioContext.createGain();

@@ -1,0 +1,156 @@
+/**
+ * Evidence script (not part of the test suite): renders ONE note from
+ * every newly-added instrument-family voice through a real
+ * `OfflineAudioContext` (node-web-audio-api's native Web Audio
+ * implementation, the same one `scripts/render-to-wav.ts` uses), via the
+ * REAL, SHIPPED `scheduleSong()` path in `src/engine.ts` -- not a
+ * reimplementation of any voice's internals. Notes are scheduled one at a
+ * time, each on its own channel, sequentially in time, so this script can
+ * slice the rendered buffer into per-note windows and report real
+ * measured energy (RMS) and spectral centroid for each -- proof the new
+ * voices actually produce distinct, non-silent audio, not just that the
+ * code "compiles" or schedules without throwing.
+ *
+ * Usage: npm run build:verify-new-voices && node scripts/verify-new-voices.mjs
+ */
+import { OfflineAudioContext } from 'node-web-audio-api';
+import { scheduleSong } from '../src/engine.ts';
+import type { NoteEvent, ParsedSong } from '../src/types.ts';
+
+const SAMPLE_RATE = 44100;
+const NOTE_DURATION = 0.6;
+const GAP = 0.4;
+const SLOT = NOTE_DURATION + GAP;
+
+interface Case {
+  label: string;
+  program: number;
+  note: number;
+  channel: number;
+  drum?: boolean;
+}
+
+const CASES: Case[] = [
+  { label: 'Acoustic Grand Piano (unchanged)', program: 0, note: 60, channel: 0 },
+  { label: 'Bright Acoustic Piano', program: 1, note: 60, channel: 1 },
+  { label: 'Electric Grand Piano', program: 2, note: 60, channel: 2 },
+  { label: 'Honky-tonk Piano', program: 3, note: 60, channel: 3 },
+  { label: 'Electric Piano 1 (Rhodes)', program: 4, note: 60, channel: 4 },
+  { label: 'Electric Piano 2 (Wurlitzer)', program: 5, note: 60, channel: 5 },
+  { label: 'Harpsichord', program: 6, note: 60, channel: 6 },
+  { label: 'Clavinet', program: 7, note: 60, channel: 7 },
+  { label: 'Acoustic Guitar (steel)', program: 25, note: 57, channel: 8 },
+  { label: 'Electric Guitar (clean)', program: 27, note: 57, channel: 10 },
+  { label: 'Electric Bass (pick)', program: 34, note: 40, channel: 11 },
+  { label: 'Lead 3 (calliope)', program: 80, note: 67, channel: 12 },
+  { label: 'Drum: Kick (35)', program: 0, note: 36, channel: 9, drum: true },
+  { label: 'Drum: Snare (38)', program: 0, note: 38, channel: 9, drum: true },
+  { label: 'Drum: Closed HH (42)', program: 0, note: 42, channel: 9, drum: true },
+  { label: 'Drum: Open HH (46)', program: 0, note: 46, channel: 9, drum: true },
+  { label: 'Drum: Crash (49)', program: 0, note: 49, channel: 9, drum: true },
+];
+
+function makeNoteEvent(overrides: Partial<NoteEvent>): NoteEvent {
+  return {
+    trackIndex: 0, channel: 0, note: 60, velocity: 100, program: 0,
+    bankMsb: 0, bankLsb: 0, dataEntryMsb: 0, channelVolume: 100, expression: 127, pan: 64,
+    sostenuto: 0, softPedal: 0, resonance: 64, releaseTime: 64, attackTime: 64, brightness: 64,
+    reverbSend: 0, tremoloDepth: 0, chorusSend: 0, celesteDepth: 0, modulation: 0,
+    nrpnLsb: 127, nrpnMsb: 127, rpnLsb: 127, rpnMsb: 127, pitchBendSensitivity: 2, pitchBendValue: 0,
+    fineTuneSemitones: 0, coarseTuneSemitones: 0, start: 0, duration: NOTE_DURATION,
+    ...overrides,
+  };
+}
+
+function rms(samples: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < samples.length; i += 1) sum += samples[i]! * samples[i]!;
+  return Math.sqrt(sum / samples.length);
+}
+
+function spectralCentroidHz(samples: Float32Array, sampleRate: number, maxFreqHz = 8000): number {
+  const n = Math.min(samples.length, 4410); // cap DFT cost
+  const maxBin = Math.floor((maxFreqHz / sampleRate) * n);
+  let weightedSum = 0;
+  let magnitudeSum = 0;
+  for (let k = 1; k <= maxBin; k += 1) {
+    let re = 0;
+    let im = 0;
+    for (let t = 0; t < n; t += 1) {
+      const angle = (-2 * Math.PI * k * t) / n;
+      re += samples[t]! * Math.cos(angle);
+      im += samples[t]! * Math.sin(angle);
+    }
+    const magnitude = Math.sqrt(re * re + im * im);
+    const freqHz = (k * sampleRate) / n;
+    weightedSum += freqHz * magnitude;
+    magnitudeSum += magnitude;
+  }
+  return magnitudeSum > 0 ? weightedSum / magnitudeSum : 0;
+}
+
+async function main() {
+  const events: NoteEvent[] = CASES.map((c, index) =>
+    makeNoteEvent({
+      trackIndex: index,
+      channel: c.channel,
+      note: c.note,
+      program: c.program,
+      start: index * SLOT,
+      duration: NOTE_DURATION,
+    })
+  );
+
+  const song: ParsedSong = {
+    format: 1,
+    trackCount: CASES.length,
+    division: 480,
+    duration: CASES.length * SLOT + 1,
+    events,
+    infoEvents: [],
+    trackSummaries: [],
+    textMetadata: { copyright: [], text: [], instrument: [] },
+    tempoMap: [],
+  };
+
+  const totalSeconds = CASES.length * SLOT + 1;
+  const audioContext = new OfflineAudioContext(1, Math.ceil(totalSeconds * SAMPLE_RATE), SAMPLE_RATE);
+
+  const voices = scheduleSong(audioContext as any, song, { profile: 'gm' });
+  if (voices.length !== CASES.length) {
+    throw new Error(`Expected ${CASES.length} scheduled voices, got ${voices.length}`);
+  }
+  for (const voice of voices) {
+    if (voice.assignment.mode === 'silent') throw new Error(`Voice for note ${voice.event.note} resolved silent`);
+  }
+
+  const rendered = await (audioContext as any).startRendering();
+  const channelData: Float32Array = rendered.getChannelData(0);
+
+  console.log(`Rendered ${totalSeconds.toFixed(1)}s, ${channelData.length} samples. Per-voice measurements:\n`);
+  let failures = 0;
+  for (let i = 0; i < CASES.length; i += 1) {
+    const c = CASES[i]!;
+    const startSample = Math.round(i * SLOT * SAMPLE_RATE);
+    const endSample = Math.round((i * SLOT + NOTE_DURATION + 0.3) * SAMPLE_RATE); // include release tail
+    const window = channelData.slice(startSample, Math.min(endSample, channelData.length));
+    const energy = rms(window);
+    const centroid = spectralCentroidHz(window, SAMPLE_RATE);
+    const ok = energy > 0.001;
+    if (!ok) failures += 1;
+    console.log(
+      `${ok ? 'OK  ' : 'FAIL'} ${c.label.padEnd(30)} RMS=${energy.toFixed(4)}  centroid=${centroid.toFixed(0)}Hz${c.drum ? '  (drum)' : ''}`
+    );
+  }
+
+  if (failures > 0) {
+    console.error(`\n${failures} voice(s) produced silence.`);
+    process.exit(1);
+  }
+  console.log('\nAll new voices produced real, non-silent audio.');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
