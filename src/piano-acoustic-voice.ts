@@ -323,8 +323,29 @@ export function schedulePianoVoice(
   const registerProfile = options.registerProfile ?? getPianoRegisterProfile(event.note);
   const pedalEvents = options.pedalEvents ?? [];
 
-  const startTime = event.start;
-  const noteOffTime = event.start + event.duration;
+  // `event.start` is an absolute time computed once, up front, by the
+  // caller (e.g. `scheduleSong()`'s single `startAt` snapshot plus this
+  // note's own song-relative offset) -- but `schedulePianoVoice()` itself
+  // is not cheap (several oscillators, gain nodes, and a noise buffer
+  // built/filled sample-by-sample for the hammer transient), and a real
+  // song schedules every one of its notes synchronously in one JS loop.
+  // If that loop's own real wall-clock cost pushes past a note's
+  // `event.start` before this function actually gets to it (many notes,
+  // a slow device, GC pressure), `event.start` is already in the past by
+  // the time `oscillator.start(startTime)` below runs. Per the Web Audio
+  // spec, a past `start()`/`stop()` time is clamped to `currentTime` --
+  // and because the old code derived `stopTime` from the *original*,
+  // already-stale `event.start`-based `noteOffTime`, a sufficiently-late
+  // note got BOTH its start and stop clamped to essentially the same
+  // instant, producing a few milliseconds of sound with no thrown error
+  // (exactly the previously-reported bug). Clamping `startTime` itself to
+  // `audioContext.currentTime` and then deriving every downstream time
+  // (`noteOffTime`, `releaseStartTime`, `stopTime`) from *that* clamped
+  // value -- instead of from the stale `event.start` -- means a late note
+  // starts a little later than requested (unavoidable once scheduling has
+  // genuinely fallen behind) but always keeps its full intended duration.
+  const startTime = Math.max(event.start, audioContext.currentTime);
+  const noteOffTime = startTime + event.duration;
   const releaseStartTime = resolveSustainReleaseTime(pedalEvents, event.channel, noteOffTime);
   const stopTime = releaseStartTime + registerProfile.naturalDecaySeconds;
 

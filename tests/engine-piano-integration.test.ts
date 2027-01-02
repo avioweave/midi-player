@@ -163,4 +163,41 @@ describe('scheduleSong(): GM piano programs (0-7) now actually use the additive 
     expect(voices).toHaveLength(3);
     expect(voices.every((voice) => voice.assignment.mode !== 'silent')).toBe(true);
   });
+
+  // Regression for the reported "piano note plays for only a few
+  // milliseconds" bug: see the matching comment in
+  // `piano-acoustic-voice.ts`'s `schedulePianoVoice()` for the full
+  // root-cause explanation. Simulates `scheduleSong()`'s own synchronous
+  // per-note loop having fallen behind real `currentTime` -- without
+  // actually needing a slow loop -- by advancing the mock's clock directly.
+  it('keeps a piano note at its full duration even when scheduling has fallen behind currentTime', () => {
+    const audioContext = createMockAudioContext();
+    // `startAt` (captured once, before any of scheduleSong()'s own
+    // per-note work runs) stays at 0; `currentTime` advancing to 5 behind
+    // its back simulates that work having taken 5 real seconds by the
+    // time this note's turn in the loop actually arrives.
+    const song = makeSong([makeNoteEvent({ program: 0, note: 60, start: 1, duration: 0.5 })]); // intended absolute time 1, now 4s in the past
+    audioContext.currentTime = 5;
+
+    const voices = scheduleSong(audioContext, song, { profile: 'gm', startAt: 0 });
+
+    expect(voices[0]!.pianoVoice!.startTime).toBe(5);
+    expect(voices[0]!.pianoVoice!.stopTime - voices[0]!.pianoVoice!.startTime).toBeGreaterThan(0.5);
+    for (const call of audioContext.calls) {
+      if (call.kind === 'oscillator.stop') {
+        expect(call.when - voices[0]!.pianoVoice!.startTime).toBeGreaterThan(0.01);
+      }
+    }
+  });
+
+  it('keeps a flat-oscillator (non-piano) note at its full duration even when scheduling has fallen behind currentTime', () => {
+    const audioContext = createMockAudioContext();
+    const song = makeSong([makeNoteEvent({ program: 40, note: 64, start: 1, duration: 0.5 })]); // non-piano, intended absolute time 1, now 4s in the past
+    audioContext.currentTime = 5;
+
+    const voices = scheduleSong(audioContext, song, { profile: 'gm', startAt: 0 });
+
+    expect(voices[0]!.startTime).toBe(5);
+    expect(voices[0]!.stopTime - voices[0]!.startTime).toBeGreaterThanOrEqual(0.5); // full duration preserved, not collapsed to ~0
+  });
 });

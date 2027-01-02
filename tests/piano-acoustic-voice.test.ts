@@ -374,3 +374,55 @@ describe('hammer-strike transient: a short bright noise click at note-on, not a 
     expect(voice.hammerTransient!.durationSeconds).toBeLessThan(0.1);
   });
 });
+
+describe('schedulePianoVoice() clamps against audioContext.currentTime (regression)', () => {
+  // Root cause of the reported "piano note plays for only a few
+  // milliseconds" bug: a real song schedules every note's (expensive,
+  // multi-oscillator) piano voice synchronously in one JS loop. If that
+  // loop's own wall-clock cost ever pushes `audioContext.currentTime`
+  // past a note's originally-intended `event.start` before this function
+  // gets called for it (simulated here directly, without needing an
+  // actually-slow loop), the OLD code derived `stopTime` from the stale
+  // `event.start`-based `noteOffTime` -- so `oscillator.start()` got
+  // clamped to "now" by the real Web Audio engine, but `oscillator.stop()`
+  // stayed pinned to an absolute time *also* already in the past, and the
+  // two collapsed onto (almost) the same instant: a near-zero-duration
+  // note with no thrown error. The fix clamps `startTime` itself to
+  // `currentTime` and derives every downstream time from that clamped
+  // value, so the note keeps its full intended duration even though it
+  // starts later than originally requested.
+  it('keeps the note intact (full duration) when currentTime has already passed event.start', () => {
+    const audioContext = createRecordingAudioContext();
+    audioContext.currentTime = 5; // simulates scheduling having fallen 5s behind
+    const event = makeNoteEvent({ start: 1, duration: 0.5 }); // intended to have started 4s ago
+
+    const voice = schedulePianoVoice(audioContext, event, { pedalEvents: [] });
+
+    // The old code set `startTime = event.start` (1) with `noteOffTime`
+    // (1.5) and `stopTime` both already behind `currentTime` (5) -- both
+    // the oscillator start AND stop calls would then clamp to ~5,
+    // collapsing the note to ~0 duration. The fix must instead clamp the
+    // start forward to currentTime and keep the full requested duration.
+    expect(voice.startTime).toBe(5);
+    expect(voice.noteOffTime).toBe(5.5); // startTime + event.duration, not event.start + event.duration
+    expect(voice.stopTime - voice.startTime).toBeGreaterThan(event.duration); // survives past release+decay, not near-zero
+
+    // And every oscillator's actual start/stop gap (what the real Web
+    // Audio engine would realize) must equal the note's real duration,
+    // not collapse to (near) zero.
+    for (const oscillatorWhen of audioContext.oscillatorStops) {
+      expect(oscillatorWhen - voice.startTime).toBeGreaterThan(0.01);
+    }
+  });
+
+  it('schedules normally (no clamping) when currentTime has not caught up to event.start', () => {
+    const audioContext = createRecordingAudioContext();
+    audioContext.currentTime = 0;
+    const event = makeNoteEvent({ start: 2, duration: 0.5 });
+
+    const voice = schedulePianoVoice(audioContext, event, { pedalEvents: [] });
+
+    expect(voice.startTime).toBe(2);
+    expect(voice.noteOffTime).toBe(2.5);
+  });
+});
