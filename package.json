@@ -4,6 +4,7 @@
   "description": "Standalone, npm-packageable browser MIDI player: resolves every General MIDI program to a synthesized oscillator voice (pure-oscillator engine, no sample bank).",
   "type": "module",
   "license": "MIT",
+  "sideEffects": false,
   "main": "src/index.ts",
   "types": "src/index.ts",
   "files": [
