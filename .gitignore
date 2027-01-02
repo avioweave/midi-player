@@ -3,3 +3,4 @@ dist/
 *.log
 .DS_Store
 scripts/render-to-wav.mjs
+scripts/verify-realtime.mjs
